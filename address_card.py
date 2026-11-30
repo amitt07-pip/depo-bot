@@ -35,17 +35,32 @@ TOKEN_COLORS = {
 _DEFAULT_COLOR = (120, 120, 140)
 
 W, H = 1200, 600
-BG = (246, 247, 250)
-GRID = (234, 236, 241)
-PANEL = (255, 255, 255)
-PANEL_EDGE = (224, 227, 234)
-MUTED = (112, 117, 132)
-TEXT = (22, 24, 33)
-SOFT = (74, 79, 94)
-CHIP = (255, 255, 255)
-TRACK = (229, 231, 237)
-FRAME = (214, 217, 226)
-AMBER = (240, 160, 0)
+BG = (10, 13, 26)
+BG2 = (19, 15, 42)
+GRID = (28, 33, 56)
+PANEL = (20, 25, 45)
+PANEL_EDGE = (44, 52, 84)
+MUTED = (134, 143, 172)
+TEXT = (241, 243, 250)
+SOFT = (196, 202, 224)
+CHIP = (27, 33, 58)
+TRACK = (36, 43, 70)
+FRAME = (52, 60, 96)
+AMBER = (251, 191, 36)
+BRAND = (124, 92, 255)
+BRAND2 = (34, 211, 238)
+RING = (14, 18, 34)
+
+
+def _mix(colour, base=None, amount=0.18):
+    """``amount`` of ``colour`` over ``base`` (the panel colour by default)."""
+    base = PANEL if base is None else base
+    return tuple(int(c * amount + b * (1 - amount)) for c, b in zip(colour, base))
+
+
+def _bright(colour, amount=0.35):
+    """Lighter version of a colour so it reads well on the dark background."""
+    return tuple(min(255, int(c + (255 - c) * amount)) for c in colour)
 
 
 def _font(name: str, size: int, weight: str):
@@ -84,25 +99,35 @@ def _fit(draw, text, name, weight, max_w, start, minimum):
 
 
 def _canvas(accent, glow_box=(30, 20, 430, 420)):
-    """Dark grid background, accent glow, rounded frame and white corner brackets."""
-    img = Image.new("RGB", (W, H), BG)
+    """Deep navy gradient, dot grid, accent + brand glows, soft frame and corner brackets."""
+    v = Image.linear_gradient("L").resize((W, H)).point(lambda p: p // 2)
+    grad = ImageChops.add(v, v.transpose(Image.ROTATE_90).resize((W, H)).transpose(Image.FLIP_LEFT_RIGHT))
+    img = Image.composite(Image.new("RGB", (W, H), BG2), Image.new("RGB", (W, H), BG), grad)
     d = ImageDraw.Draw(img)
-    for x in range(0, W, 40):
-        d.line([(x, 0), (x, H)], fill=GRID)
-    for y in range(0, H, 40):
-        d.line([(0, y), (W, y)], fill=GRID)
+    for x in range(20, W, 32):
+        for y in range(20, H, 32):
+            d.point((x, y), fill=GRID)
+            d.point((x + 1, y), fill=GRID)
 
-    mask = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(mask).ellipse(glow_box, fill=70)
-    img = Image.composite(Image.new("RGB", (W, H), accent), img, mask.filter(ImageFilter.GaussianBlur(110)))
+    def glow(box, colour, strength, blur):
+        nonlocal img
+        mask = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(mask).ellipse(box, fill=strength)
+        img = Image.composite(Image.new("RGB", (W, H), colour), img, mask.filter(ImageFilter.GaussianBlur(blur)))
+
+    glow(glow_box, accent, 95, 120)
+    glow((W - 360, H - 300, W + 160, H + 200), BRAND, 80, 130)
+    glow((W - 240, -220, W + 120, 120), BRAND2, 45, 120)
     d = ImageDraw.Draw(img)
 
     m = 36
     d.rounded_rectangle([m, m, W - m, H - m], radius=34, outline=FRAME, width=2)
-    b, t = 70, 5
+    b, t = 70, 4
     for cx, cy, sx, sy in ((m, m, 1, 1), (W - m, m, -1, 1), (m, H - m, 1, -1), (W - m, H - m, -1, -1)):
-        d.line([(cx + sx * 34, cy), (cx + sx * b, cy)], fill=TEXT, width=t)
-        d.line([(cx, cy + sy * 34), (cx, cy + sy * b)], fill=TEXT, width=t)
+        col = _bright(accent, 0.25) if sx == sy == 1 else (BRAND2 if sx == -1 and sy == 1 else
+                                                             (BRAND if sx == sy == -1 else SOFT))
+        d.line([(cx + sx * 34, cy), (cx + sx * b, cy)], fill=col, width=t)
+        d.line([(cx, cy + sy * 34), (cx, cy + sy * b)], fill=col, width=t)
     return img, d
 
 
@@ -138,7 +163,7 @@ def _network_badge(img, symbol, network, x, y, size):
     k = 3
     mask = Image.new("L", ((bs + 2 * ring) * k,) * 2, 0)
     ImageDraw.Draw(mask).ellipse([0, 0, (bs + 2 * ring) * k - 1, (bs + 2 * ring) * k - 1], fill=255)
-    img.paste((255, 255, 255), (bx - ring, by - ring), mask.resize(((bs + 2 * ring),) * 2, Image.LANCZOS))
+    img.paste(RING, (bx - ring, by - ring), mask.resize(((bs + 2 * ring),) * 2, Image.LANCZOS))
     img.paste(logo, (bx, by), logo)
 
 
@@ -160,7 +185,7 @@ def _tag(d, x, y_mid, text, accent):
         return 0
     f = _font("Inter.ttf", 15, b"SemiBold")
     w = d.textlength(text, font=f) + 16
-    tint = tuple(int(c * 0.12 + 255 * 0.88) for c in accent)
+    tint = _mix(accent, amount=0.22)
     d.rounded_rectangle([x, y_mid - 11, x + w, y_mid + 11], radius=11, fill=tint)
     d.text((x + 8, y_mid), text, font=f, fill=SOFT, anchor="lm")
     return w
@@ -299,7 +324,7 @@ def _draw_avatar(img, data: bytes, initials: str, x: int, y: int, size: int) -> 
                                   font=_font("Inter.ttf", int(size * 0.4), b"Bold"))
     ring = Image.new("L", (size + 8, size + 8), 0)
     ImageDraw.Draw(ring).ellipse([0, 0, size + 7, size + 7], fill=255)
-    img.paste((255, 255, 255), (x - 4, y - 4), ring)
+    img.paste(PANEL_EDGE, (x - 4, y - 4), ring)
     img.paste(face, (x, y), mask)
     return size
 
@@ -492,7 +517,7 @@ def _paste_shadowed(img, tile, x, y, accent, alpha=60):
 
 def _ring_logo(img, symbol, x, y, size):
     ring = Image.new("RGBA", (size + 12, size + 12), (0, 0, 0, 0))
-    ImageDraw.Draw(ring).ellipse([0, 0, size + 11, size + 11], fill=(255, 255, 255, 255))
+    ImageDraw.Draw(ring).ellipse([0, 0, size + 11, size + 11], fill=PANEL_EDGE + (255,))
     img.paste(ring, (x - 6, y - 6), ring)
     logo = _token_logo(symbol, size)
     if logo is not None:
@@ -613,7 +638,7 @@ def render_transaction_card(network_name: str, status: str, amount, asset: str, 
     sf = _font("Inter.ttf", 24, b"SemiBold")
     sw = d.textlength(label, font=sf) + 64
     sx1 = W - 96
-    tint = tuple(int(c * 0.14 + 255 * 0.86) for c in colour)
+    tint = _mix(colour, amount=0.24)
     d.rounded_rectangle([sx1 - sw, 100, sx1, 146], radius=23, fill=tint, outline=colour, width=2)
     d.ellipse([sx1 - sw + 20, 116, sx1 - sw + 34, 130], fill=colour)
     d.text((sx1 - sw + 44, 123), label, font=sf, fill=colour, anchor="lm")
@@ -758,7 +783,7 @@ def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str =
     if symbol:
         _logo_or_badge(img, d, symbol, x0, 92, size, network_name)
     else:
-        tint = tuple(int(c * 0.16 + 255 * 0.84) for c in accent)
+        tint = _mix(accent, amount=0.26)
         d.ellipse([x0, 92, x0 + size, 92 + size], fill=tint, outline=accent, width=3)
         cx, cy = x0 + size // 2, 92 + size // 2
         d.line([(cx - 20, cy + 20), (cx + 18, cy - 18)], fill=accent, width=8)
@@ -779,7 +804,7 @@ def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str =
     sf = _font("Inter.ttf", 24, b"SemiBold")
     sw = d.textlength(label, font=sf) + 64
     sx1 = W - 96
-    tint = tuple(int(c * 0.14 + 255 * 0.86) for c in colour)
+    tint = _mix(colour, amount=0.24)
     d.rounded_rectangle([sx1 - sw, 96, sx1, 142], radius=23, fill=tint, outline=colour, width=2)
     d.ellipse([sx1 - sw + 20, 112, sx1 - sw + 34, 126], fill=colour)
     d.text((sx1 - sw + 44, 119), label, font=sf, fill=colour, anchor="lm")
@@ -871,7 +896,7 @@ def render_deposit_card(symbol: str, amount, network_name: str, usd_value, balan
     label = "Received"
     sw = d.textlength(label, font=sf) + 64
     sx1 = W - 96
-    tint = tuple(int(c * 0.14 + 255 * 0.86) for c in green)
+    tint = _mix(green, amount=0.24)
     d.rounded_rectangle([sx1 - sw, 100, sx1, 146], radius=23, fill=tint, outline=green, width=2)
     d.ellipse([sx1 - sw + 20, 116, sx1 - sw + 34, 130], fill=green)
     d.text((sx1 - sw + 44, 123), label, font=sf, fill=green, anchor="lm")
