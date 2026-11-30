@@ -760,15 +760,49 @@ async def send_rich_screen(bot, chat_id, banner_name, caption, keyboard,
     return msg
 
 
+async def edit_photo_in_place(bot, message, png, markup, caption_html: str = "") -> bool:
+    """Swap the picture (and caption/buttons) of a message already on screen
+    (editMessageMedia) instead of deleting it and sending a new one."""
+    key = _msg_key(message)
+    if key is None or not png:
+        return False
+    if getattr(message, "text", None) and key not in RICH_MESSAGE_IDS:
+        return False
+    if len(html.unescape(re.sub(r"<[^>]+>", "", caption_html or ""))) > 1024:
+        return False
+    media = InputMediaPhoto(png, caption=caption_html or None, parse_mode="HTML" if caption_html else None)
+    try:
+        await bot.edit_message_media(chat_id=key[0], message_id=key[1], media=media, reply_markup=markup)
+        return True
+    except Exception as e:
+        if "not modified" in str(e).lower():
+            return True
+        logger.debug(f"Picture edit in place failed, sending a new one: {e}")
+        return False
+
+
+async def _chat_action(bot, chat_id):
+    try:
+        await bot.send_chat_action(chat_id=chat_id, action="upload_photo")
+    except Exception:
+        pass
+
+
+async def _render_card_png(bot, card: dict):
+    brand = f"@{bot.username}" if getattr(bot, "username", None) else None
+    return await asyncio.to_thread(
+        render_address_card, card["symbol"], card["network"], card["address"],
+        card.get("balance"), brand, card.get("title", "DEPOSIT")
+    )
+
+
 async def replace_with_card_photo(query, card: dict, keyboard):
-    """Classic fallback for refreshes: re-send the address card as a photo (no text)."""
+    """Classic fallback for refreshes: show the address card as a photo (no text)."""
     try:
         bot = query.get_bot()
-        brand = f"@{bot.username}" if getattr(bot, "username", None) else None
-        png = await asyncio.to_thread(
-            render_address_card, card["symbol"], card["network"], card["address"],
-            card.get("balance"), brand, card.get("title", "DEPOSIT")
-        )
+        png = await _render_card_png(bot, card)
+        if await edit_photo_in_place(bot, query.message, png, keyboard):
+            return True
         msg = await bot.send_photo(chat_id=query.message.chat_id, photo=png, reply_markup=keyboard)
     except Exception as e:
         logger.warning(f"Card photo refresh failed: {e}")
@@ -783,7 +817,19 @@ async def replace_with_card_photo(query, card: dict, keyboard):
 async def replace_with_rich(query, banner_name, caption, keyboard,
                             parse_mode: str = "HTML", qr: str = None, card: dict = None,
                             image: bytes = None):
-    """Send the screen as a new rich message, then remove the old one."""
+    """Show an image screen by editing the tapped message in place; text screens are
+    sent as a new rich message and the old one is removed."""
+    if (card or image) and WITHDRAW_CARD.get() is None:
+        bot = query.get_bot()
+        try:
+            png = image or await _render_card_png(bot, card)
+        except Exception as e:
+            logger.warning(f"Card render failed: {e}")
+            png = None
+        cap = card["caption"] if card and not image else (
+            tg_html(caption) if parse_mode == "Markdown" else caption)
+        if png and await edit_photo_in_place(bot, query.message, png, keyboard, cap):
+            return True
     msg = await send_rich_screen(
         query.get_bot(), query.message.chat_id, banner_name, caption, keyboard, parse_mode, qr, card,
         image
@@ -6936,17 +6982,29 @@ async def build_balance_screen(wallets: list, bot=None):
     return caption, png
 
 
-async def send_image_screen(bot, chat_id, banner_name, caption_html, keyboard, png):
-    """Rich message with the image on top; classic photo (or banner) if rich is rejected."""
-    if await send_rich_screen(bot, chat_id, banner_name, caption_html, keyboard, image=png):
+async def send_image_screen(bot, chat_id, banner_name, caption_html, keyboard, png, edit=None):
+    """Show an image screen: edit `edit` (the message on screen) in place when possible,
+    else send a classic photo (rich message as a fallback) and remove `edit`."""
+    if edit is not None and await edit_photo_in_place(bot, edit, png, keyboard, caption_html):
         return
-    if png:
-        await bot.send_photo(chat_id=chat_id, photo=png, caption=caption_html,
-                             parse_mode="HTML", reply_markup=keyboard)
-        return
-    with open(get_banner_path(banner_name), "rb") as photo:
-        await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption_html,
-                             parse_mode="HTML", reply_markup=keyboard)
+    try:
+        if png:
+            await bot.send_photo(chat_id=chat_id, photo=png, caption=caption_html,
+                                 parse_mode="HTML", reply_markup=keyboard)
+        else:
+            with open(get_banner_path(banner_name), "rb") as photo:
+                await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption_html,
+                                     parse_mode="HTML", reply_markup=keyboard)
+    except Exception as e:
+        logger.warning(f"Image screen photo failed, trying rich message: {e}")
+        if not await send_rich_screen(bot, chat_id, banner_name, caption_html, keyboard, image=png):
+            raise
+    key = _msg_key(edit)
+    if key is not None:
+        try:
+            await bot.delete_message(key[0], key[1])
+        except Exception:
+            pass
 
 
 _AVATAR_CACHE = {}
@@ -7338,9 +7396,7 @@ async def balance_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("Back", callback_data="main_menu")]
     ]
 
-    msg = await send_rich_screen(
-        context.bot, chat_id, "balance", text, InlineKeyboardMarkup(keyboard), "Markdown"
-    ) or await context.bot.send_photo(
+    msg = await context.bot.send_photo(
         chat_id=chat_id,
         photo=open(get_banner_path("balance"), "rb"),
         caption=text,
@@ -7995,27 +8051,28 @@ async def _send_check_card(update: Update, old_msg, banner: str, caption: str, t
     bot = update.get_bot()
     chat_id = update.effective_chat.id
     markup = InlineKeyboardMarkup(keyboard)
-    sent = await send_rich_screen(bot, chat_id, banner, caption, markup, image=png) if png else None
-    if not sent and png and len(caption) <= 1024:
+    if png and await edit_photo_in_place(bot, old_msg, png, markup, caption):
+        return
+    sent = None
+    if png and len(caption) <= 1024:
         try:
             sent = await bot.send_photo(chat_id=chat_id, photo=png, caption=caption or None,
                                         parse_mode="HTML" if caption else None, reply_markup=markup)
         except Exception as e:
-            logger.warning(f"Card photo failed, sending text: {e}")
+            logger.warning(f"Card photo failed, trying rich message: {e}")
+    if not sent and png:
+        sent = await send_rich_screen(bot, chat_id, banner, caption, markup, image=png)
     if sent:
-        try:
-            await old_msg.delete()
-        except Exception:
-            pass
+        await _drop_message(bot, old_msg)
+        return
+    if old_msg is None:
+        await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=markup)
         return
     try:
         await old_msg.edit_text(text, parse_mode="HTML", reply_markup=markup)
     except Exception:
         await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=markup)
-        try:
-            await old_msg.delete()
-        except Exception:
-            pass
+        await _drop_message(bot, old_msg)
 
 
 async def _gather_address_balances(address: str, detected):
@@ -8184,10 +8241,8 @@ async def _check_address(update: Update, address: str, detected, message=None, b
             f"<code>{esc(address[:8])}...{esc(address[-6:])}</code>"
         )
     if message is None:
-        loading_msg = await update.message.reply_text(
-            loading_text,
-            parse_mode="HTML"
-        )
+        loading_msg = None
+        await _chat_action(update.get_bot(), update.effective_chat.id)
     else:
         # Refresh/breakdown: keep the current card until the new one is ready.
         loading_msg = message
@@ -8252,7 +8307,7 @@ async def _check_address(update: Update, address: str, detected, message=None, b
         await _send_check_card(update, loading_msg, "balance", "", text, keyboard, png)
     except Exception as e:
         logger.error(f"Error in check_command (address): {e}")
-        await loading_msg.edit_text(
+        await (loading_msg.edit_text if loading_msg is not None else update.effective_chat.send_message)(
             f"{h_html('error', 'Error')}\n\nFailed to check balance: {esc(str(e))}",
             parse_mode="HTML"
         )
@@ -10519,9 +10574,7 @@ async def show_balance_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("Back", callback_data="main_menu")]
     ]
 
-    msg = await send_rich_screen(
-        context.bot, chat_id, "balance", text, InlineKeyboardMarkup(keyboard), "Markdown"
-    ) or await context.bot.send_photo(
+    msg = await context.bot.send_photo(
         chat_id=chat_id,
         photo=open(get_banner_path("balance"), "rb"),
         caption=text,
@@ -10544,21 +10597,23 @@ async def receive_balance_network(update: Update, context: ContextTypes.DEFAULT_
     except Exception:
         pass
 
-    if "balance_msg_id" in context.user_data:
-        try:
-            await context.bot.delete_message(chat_id, context.user_data["balance_msg_id"])
-        except Exception:
-            pass
+    prompt_id = context.user_data.pop("balance_msg_id", None)
+    prompt = Message(prompt_id, datetime.now(), Chat(chat_id, "private")) if prompt_id else None
 
     if text == "all":
-        return await do_check_balance_all(update, context, chat_id, user_id)
+        return await do_check_balance_all(update, context, chat_id, user_id, edit=prompt)
 
     network = detect_network_from_text(text)
 
     if not network:
         network_names = [f"{info['name']} ({key})" for key, info in NETWORKS.items()]
         networks_str = ", ".join(network_names)
-        
+        if prompt is not None:
+            try:
+                await context.bot.delete_message(chat_id, prompt_id)
+            except Exception:
+                pass
+
         msg = await context.bot.send_photo(
             chat_id=chat_id,
             photo=open(get_banner_path("balance"), "rb"),
@@ -10574,13 +10629,23 @@ async def receive_balance_network(update: Update, context: ContextTypes.DEFAULT_
         context.user_data["balance_msg_id"] = msg.message_id
         return BALANCE_NETWORK
 
-    return await do_check_balance_network(update, context, chat_id, user_id, network)
+    return await do_check_balance_network(update, context, chat_id, user_id, network, edit=prompt)
 
 
-async def do_check_balance_all(update, context, chat_id: int, user_id: int):
+async def _drop_message(bot, message):
+    key = _msg_key(message)
+    if key is not None:
+        try:
+            await bot.delete_message(key[0], key[1])
+        except Exception:
+            pass
+
+
+async def do_check_balance_all(update, context, chat_id: int, user_id: int, edit=None):
     """Check all balances using AI conversational flow."""
     wallets = db.get_all_wallets(user_id)
     if not wallets:
+        await _drop_message(context.bot, edit)
         keyboard = [[InlineKeyboardButton("Home", callback_data="main_menu")]]
         await context.bot.send_photo(
             chat_id=chat_id,
@@ -10591,27 +10656,24 @@ async def do_check_balance_all(update, context, chat_id: int, user_id: int):
         )
         return ConversationHandler.END
 
-    msg = await context.bot.send_message(chat_id=chat_id, text="Fetching all balances...")
+    await _chat_action(context.bot, chat_id)
     caption, png = await build_balance_screen(wallets, context.bot)
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("Refresh", callback_data="balance_all"),
          InlineKeyboardButton("Check Another", callback_data="menu_balance")],
         [InlineKeyboardButton("Back", callback_data="menu_balance")]
     ])
-    try:
-        await msg.delete()
-    except Exception:
-        pass
-    await send_image_screen(context.bot, chat_id, "balance", caption, keyboard, png)
+    await send_image_screen(context.bot, chat_id, "balance", caption, keyboard, png, edit=edit)
     return ConversationHandler.END
 
 
-async def do_check_balance_network(update, context, chat_id: int, user_id: int, network: str):
+async def do_check_balance_network(update, context, chat_id: int, user_id: int, network: str, edit=None):
     """Check balance for a specific network using AI conversational flow."""
     wallet = db.get_wallet(user_id, network)
     info = NETWORKS[network]
 
     if not wallet:
+        await _drop_message(context.bot, edit)
         keyboard = [
             [InlineKeyboardButton(f"Generate {info['name']} Wallet", callback_data=f"gen_{network}")],
             [InlineKeyboardButton("Home", callback_data="main_menu")]
@@ -10625,7 +10687,7 @@ async def do_check_balance_network(update, context, chat_id: int, user_id: int, 
         )
         return ConversationHandler.END
 
-    msg = await context.bot.send_message(chat_id=chat_id, text=f"Fetching {info['name']} balances...")
+    await _chat_action(context.bot, chat_id)
     caption, png = await build_balance_screen([wallet], context.bot)
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("Refresh", callback_data=f"balance_{network}"),
@@ -10633,11 +10695,7 @@ async def do_check_balance_network(update, context, chat_id: int, user_id: int, 
         [copy_address_button(wallet["address"])],
         [InlineKeyboardButton("Back", callback_data="menu_balance")]
     ])
-    try:
-        await msg.delete()
-    except Exception:
-        pass
-    await send_image_screen(context.bot, chat_id, "balance", caption, keyboard, png)
+    await send_image_screen(context.bot, chat_id, "balance", caption, keyboard, png, edit=edit)
     return ConversationHandler.END
 
 
@@ -10665,11 +10723,8 @@ async def check_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
              InlineKeyboardButton("Check Another", callback_data="menu_balance")],
             [InlineKeyboardButton("Back", callback_data="menu_balance")]
         ])
-        try:
-            await query.message.delete()
-        except Exception:
-            pass
-        await send_image_screen(context.bot, query.message.chat_id, "balance", caption, keyboard, png)
+        await send_image_screen(context.bot, query.message.chat_id, "balance", caption, keyboard, png,
+                                edit=query.message)
     else:
         wallet = db.get_wallet(user_id, network)
         info = NETWORKS[network]
@@ -10694,11 +10749,8 @@ async def check_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [copy_address_button(wallet["address"])],
             [InlineKeyboardButton("Back", callback_data="menu_balance")]
         ])
-        try:
-            await query.message.delete()
-        except Exception:
-            pass
-        await send_image_screen(context.bot, query.message.chat_id, "balance", caption, keyboard, png)
+        await send_image_screen(context.bot, query.message.chat_id, "balance", caption, keyboard, png,
+                                edit=query.message)
 
 
 @withdraw_cards(1)
