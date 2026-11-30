@@ -1338,25 +1338,13 @@ async def withdraw_card_message(bot, chat_id, text, parse_mode, reply_markup, ta
     try:
         msg = None
         if target is not None:
-            try:
-                msg = await bot.edit_message_media(
-                    chat_id=chat_id, message_id=target, media=InputMediaPhoto(png), reply_markup=markup
-                )
-            except Exception as e:
-                if "not modified" in str(e).lower():
-                    msg = Message(target, datetime.now(), Chat(chat_id, "private"))
-                else:
-                    logger.debug(f"Card edit in place failed, sending a new one: {e}")
-            if msg is True:
-                msg = Message(target, datetime.now(), Chat(chat_id, "private"))
+            target_msg = Message(target, datetime.now(), Chat(chat_id, "private"))
+            if await edit_photo_in_place(bot, target_msg, png, markup):
+                msg = target_msg
         if msg is None:
-            try:
+            msg = await send_rich_screen(bot, chat_id, None, "", markup, image=png)
+            if msg is None:
                 msg = await bot.send_photo(chat_id=chat_id, photo=png, reply_markup=markup)
-            except Exception as e:
-                logger.warning(f"Card photo send failed, trying rich message: {e}")
-                msg = await send_rich_screen(bot, chat_id, None, "", markup, image=png)
-                if msg is None:
-                    raise
             if target is not None:
                 try:
                     await bot.delete_message(chat_id, target)
