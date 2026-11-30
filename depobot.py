@@ -7869,7 +7869,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"{h_html('withdraw', 'Withdrawals')}\n"
         "<code>/withdraw</code>  <i>Send funds to an external wallet</i>\n\n"
         f"{h_html('convert', 'Convert')}\n"
-        "<code>/convert</code>  <i>Swap between supported assets</i>\n\n"
+        "<code>/convert</code> or <code>/swap</code>  <i>Swap between supported assets</i>\n\n"
         f"{h_html('card', 'Wallet Generation')}\n"
         "<code>/generate</code>  <i>Create a wallet (<code>/generate all</code> for every network)</i>\n"
         "<code>/phrase</code>  <i>Show your recovery phrase</i>\n"
@@ -11867,7 +11867,7 @@ async def show_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"{h_html('withdraw', 'Withdrawals')}\n"
         "<code>/withdraw</code>  <i>Send funds to an external wallet</i>\n\n"
         f"{h_html('convert', 'Convert')}\n"
-        "<code>/convert</code>  <i>Swap between supported assets</i>\n\n"
+        "<code>/convert</code> or <code>/swap</code>  <i>Swap between supported assets</i>\n\n"
         f"{h_html('card', 'Wallet Generation')}\n"
         "<code>/generate</code>  <i>Create a wallet (<code>/generate all</code> for every network)</i>\n"
         "<code>/phrase</code>  <i>Show your recovery phrase</i>\n"
@@ -12703,7 +12703,7 @@ async def receive_convert_dest(update: Update, context: ContextTypes.DEFAULT_TYP
     user_id = query.from_user.id
     swap = context.user_data.get("swap") or {}
     if "amount" not in swap:
-        await _swap_edit(query, "<b>This swap has expired. Run /convert again.</b>", None)
+        await _swap_edit(query, "<b>This swap has expired. Run /convert or /swap again.</b>", None)
         return ConversationHandler.END
 
     if query.data.split(":", 1)[1] == "custom":
@@ -13014,7 +13014,7 @@ async def confirm_convert_ai(update: Update, context: ContextTypes.DEFAULT_TYPE)
     swap = context.user_data.pop("swap", None)
     if not swap or "amount" not in swap:
         await query.edit_message_caption(
-            caption="<b>This swap has expired. Run /convert again.</b>",
+            caption="<b>This swap has expired. Run /convert or /swap again.</b>",
             parse_mode="HTML"
         )
         return
@@ -14048,7 +14048,7 @@ def main():
     # Convert conversation handler (AI flow)
     convert_handler_ai = ConversationHandler(
         entry_points=[
-            CommandHandler("convert", convert_command),
+            CommandHandler(["convert", "swap"], convert_command),
             CallbackQueryHandler(
                 show_convert_menu,
                 pattern=r"^menu_convert$"
