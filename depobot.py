@@ -678,9 +678,10 @@ def address_card_spec(symbol, network_name, address, balance=None, title="DEPOSI
 
 async def send_rich_screen(bot, chat_id, banner_name, caption, keyboard,
                            parse_mode: str = "HTML", qr: str = None, card: dict = None,
-                           image: bytes = None):
-    """Send a screen as a rich message. Returns the Message, or None so the
-    caller falls back to the classic photo + inline keyboard."""
+                           image: bytes = None, edit_message_id: int = None):
+    """Send a screen as a rich message, or turn message `edit_message_id` into it in place
+    (editMessageText with rich_message). Returns the Message, or None so the caller falls
+    back to the classic photo + inline keyboard."""
     if WITHDRAW_CARD.get() is not None and image is None and card is None and caption:
         return await withdraw_card_message(bot, chat_id, caption, parse_mode, keyboard)
     if not RICH_MESSAGES_ENABLED or time.time() < _RICH_STATE["retry_after"]:
@@ -729,24 +730,35 @@ async def send_rich_screen(bot, chat_id, banner_name, caption, keyboard,
         rich["media"] = media
     form.add_field("chat_id", str(chat_id))
     form.add_field("rich_message", json.dumps(rich))
-    if PROTECT_CONTENT:
+    method = "sendRichMessage"
+    if edit_message_id is not None:
+        method = "editMessageText"
+        form.add_field("message_id", str(edit_message_id))
+    elif PROTECT_CONTENT:
         form.add_field("protect_content", "true")
 
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.post(f"{bot.base_url}/sendRichMessage", data=form, timeout=30) as resp:
+            async with session.post(f"{bot.base_url}/{method}", data=form, timeout=30) as resp:
                 data = await resp.json(content_type=None)
     except Exception as e:
-        logger.warning(f"sendRichMessage failed, using classic layout: {e}")
+        logger.warning(f"{method} (rich) failed, using classic layout: {e}")
         return None
     if not data.get("ok"):
         desc = str(data.get("description", data))
+        if edit_message_id is not None:
+            if "not modified" in desc.lower():
+                return Message(edit_message_id, datetime.now(), Chat(chat_id, "private"))
+            logger.debug(f"Rich edit in place refused: {desc}")
+            return None
         logger.warning(f"sendRichMessage rejected, using classic layout: {desc}")
         if data.get("error_code") == 404 or "not found" in desc.lower():
             _RICH_STATE["retry_after"] = time.time() + 600
         return None
 
     result = data["result"]
+    if not isinstance(result, dict):
+        result = Message(edit_message_id, datetime.now(), Chat(chat_id, "private")).to_dict()
     if use_banner and not card_png and not qr_png and banner_name not in _RICH_BANNER_FILE_IDS:
         photos = []
         _photo_file_ids(result, photos)
@@ -760,25 +772,45 @@ async def send_rich_screen(bot, chat_id, banner_name, caption, keyboard,
     return msg
 
 
-async def edit_photo_in_place(bot, message, png, markup, caption_html: str = "") -> bool:
-    """Swap the picture (and caption/buttons) of a message already on screen
-    (editMessageMedia) instead of deleting it and sending a new one."""
+def _is_classic_photo(message, key) -> bool:
+    return (bool(getattr(message, "photo", None)) and key not in RICH_MESSAGE_IDS
+            and "rich_message" not in (getattr(message, "api_kwargs", None) or {}))
+
+
+async def edit_photo_in_place(bot, message, png, markup, caption_html: str = "",
+                              banner: str = None, qr: str = None) -> bool:
+    """Show the picture screen by editing the message already on screen instead of deleting
+    it and sending a new one: as a rich message (in-text buttons) when Telegram allows it,
+    else by swapping the photo of a classic photo message (editMessageMedia)."""
     key = _msg_key(message)
     if key is None or not png:
         return False
-    if getattr(message, "text", None) and key not in RICH_MESSAGE_IDS:
-        return False
-    if len(html.unescape(re.sub(r"<[^>]+>", "", caption_html or ""))) > 1024:
-        return False
-    media = InputMediaPhoto(png, caption=caption_html or None, parse_mode="HTML" if caption_html else None)
-    try:
-        await bot.edit_message_media(chat_id=key[0], message_id=key[1], media=media, reply_markup=markup)
-        return True
-    except Exception as e:
-        if "not modified" in str(e).lower():
+
+    async def as_rich():
+        return bool(await send_rich_screen(bot, key[0], banner, caption_html or "", markup,
+                                           qr=qr, image=png, edit_message_id=key[1]))
+
+    async def as_photo():
+        if key in RICH_TEXT_TARGETS or (getattr(message, "text", None) and key not in RICH_MESSAGE_IDS):
+            return False
+        if len(html.unescape(re.sub(r"<[^>]+>", "", caption_html or ""))) > 1024:
+            return False
+        media = InputMediaPhoto(png, caption=caption_html or None,
+                                parse_mode="HTML" if caption_html else None)
+        try:
+            await bot.edit_message_media(chat_id=key[0], message_id=key[1], media=media, reply_markup=markup)
             return True
-        logger.debug(f"Picture edit in place failed, sending a new one: {e}")
-        return False
+        except Exception as e:
+            if "not modified" in str(e).lower():
+                return True
+            logger.debug(f"Picture edit in place failed: {e}")
+            return False
+
+    order = (as_photo, as_rich) if _is_classic_photo(message, key) else (as_rich, as_photo)
+    for attempt in order:
+        if await attempt():
+            return True
+    return False
 
 
 async def _chat_action(bot, chat_id):
@@ -801,7 +833,7 @@ async def replace_with_card_photo(query, card: dict, keyboard):
     try:
         bot = query.get_bot()
         png = await _render_card_png(bot, card)
-        if await edit_photo_in_place(bot, query.message, png, keyboard):
+        if await edit_photo_in_place(bot, query.message, png, keyboard, card.get("caption", "")):
             return True
         msg = await bot.send_photo(chat_id=query.message.chat_id, photo=png, reply_markup=keyboard)
     except Exception as e:
@@ -828,7 +860,7 @@ async def replace_with_rich(query, banner_name, caption, keyboard,
             png = None
         cap = card["caption"] if card and not image else (
             tg_html(caption) if parse_mode == "Markdown" else caption)
-        if png and await edit_photo_in_place(bot, query.message, png, keyboard, cap):
+        if png and await edit_photo_in_place(bot, query.message, png, keyboard, cap, banner_name, qr):
             return True
     msg = await send_rich_screen(
         query.get_bot(), query.message.chat_id, banner_name, caption, keyboard, parse_mode, qr, card,
@@ -6984,11 +7016,13 @@ async def build_balance_screen(wallets: list, bot=None):
 
 async def send_image_screen(bot, chat_id, banner_name, caption_html, keyboard, png, edit=None):
     """Show an image screen: edit `edit` (the message on screen) in place when possible,
-    else send a classic photo (rich message as a fallback) and remove `edit`."""
-    if edit is not None and await edit_photo_in_place(bot, edit, png, keyboard, caption_html):
+    else send it as a rich message (classic photo as a fallback) and remove `edit`."""
+    if edit is not None and await edit_photo_in_place(bot, edit, png, keyboard, caption_html, banner_name):
         return
     try:
-        if png:
+        if await send_rich_screen(bot, chat_id, banner_name, caption_html, keyboard, image=png):
+            pass
+        elif png:
             await bot.send_photo(chat_id=chat_id, photo=png, caption=caption_html,
                                  parse_mode="HTML", reply_markup=keyboard)
         else:
@@ -6996,9 +7030,8 @@ async def send_image_screen(bot, chat_id, banner_name, caption_html, keyboard, p
                 await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption_html,
                                      parse_mode="HTML", reply_markup=keyboard)
     except Exception as e:
-        logger.warning(f"Image screen photo failed, trying rich message: {e}")
-        if not await send_rich_screen(bot, chat_id, banner_name, caption_html, keyboard, image=png):
-            raise
+        logger.warning(f"Image screen photo failed: {e}")
+        raise
     key = _msg_key(edit)
     if key is not None:
         try:
@@ -7396,7 +7429,9 @@ async def balance_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("Back", callback_data="main_menu")]
     ]
 
-    msg = await context.bot.send_photo(
+    msg = await send_rich_screen(
+        context.bot, chat_id, "balance", text, InlineKeyboardMarkup(keyboard), "Markdown"
+    ) or await context.bot.send_photo(
         chat_id=chat_id,
         photo=open(get_banner_path("balance"), "rb"),
         caption=text,
@@ -8051,17 +8086,15 @@ async def _send_check_card(update: Update, old_msg, banner: str, caption: str, t
     bot = update.get_bot()
     chat_id = update.effective_chat.id
     markup = InlineKeyboardMarkup(keyboard)
-    if png and await edit_photo_in_place(bot, old_msg, png, markup, caption):
+    if png and await edit_photo_in_place(bot, old_msg, png, markup, caption, banner):
         return
-    sent = None
-    if png and len(caption) <= 1024:
+    sent = await send_rich_screen(bot, chat_id, banner, caption, markup, image=png) if png else None
+    if not sent and png and len(caption) <= 1024:
         try:
             sent = await bot.send_photo(chat_id=chat_id, photo=png, caption=caption or None,
                                         parse_mode="HTML" if caption else None, reply_markup=markup)
         except Exception as e:
-            logger.warning(f"Card photo failed, trying rich message: {e}")
-    if not sent and png:
-        sent = await send_rich_screen(bot, chat_id, banner, caption, markup, image=png)
+            logger.warning(f"Card photo failed, sending text: {e}")
     if sent:
         await _drop_message(bot, old_msg)
         return
@@ -8241,8 +8274,10 @@ async def _check_address(update: Update, address: str, detected, message=None, b
             f"<code>{esc(address[:8])}...{esc(address[-6:])}</code>"
         )
     if message is None:
-        loading_msg = None
-        await _chat_action(update.get_bot(), update.effective_chat.id)
+        loading_msg = await update.message.reply_text(
+            loading_text,
+            parse_mode="HTML"
+        )
     else:
         # Refresh/breakdown: keep the current card until the new one is ready.
         loading_msg = message
@@ -10574,7 +10609,9 @@ async def show_balance_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("Back", callback_data="main_menu")]
     ]
 
-    msg = await context.bot.send_photo(
+    msg = await send_rich_screen(
+        context.bot, chat_id, "balance", text, InlineKeyboardMarkup(keyboard), "Markdown"
+    ) or await context.bot.send_photo(
         chat_id=chat_id,
         photo=open(get_banner_path("balance"), "rb"),
         caption=text,
