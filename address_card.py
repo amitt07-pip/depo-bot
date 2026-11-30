@@ -771,12 +771,15 @@ def _is_code(value: str) -> bool:
 
 def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str = None,
                          network_name: str = None, status: str = None, status_label: str = None,
-                         brand: str = None) -> bytes:
+                         brand: str = None, kicker: str = "WITHDRAW", steps=None, trail=None,
+                         accent=None) -> bytes:
     """One card per withdrawal step: coin, title, step/status badge, details panel and a
     5-step progress bar (Asset, Amount, Address, Review, Sent)."""
     symbol = (symbol or "").upper() or None
+    steps = tuple(steps or WITHDRAW_STEPS)
+    trail = list(trail or [])
     accent = _KIND_COLOURS.get(status) if status in ("success", "failed", "error") \
-        else BANNER_ACCENTS["withdraw"]
+        else (accent or BANNER_ACCENTS["withdraw"])
     img, d = _canvas(accent)
 
     x0, size = 96, 112
@@ -789,7 +792,7 @@ def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str =
         d.line([(cx - 20, cy + 20), (cx + 18, cy - 18)], fill=accent, width=8)
         d.polygon([(cx + 26, cy - 26), (cx - 2, cy - 22), (cx + 22, cy + 2)], fill=accent)
     tx = x0 + size + 30
-    _spaced(d, (tx, 96), "WITHDRAW", _font("Inter.ttf", 22, b"SemiBold"), MUTED, 5)
+    _spaced(d, (tx, 96), kicker, _font("Inter.ttf", 22, b"SemiBold"), MUTED, 5)
     d.text((tx - 3, 122), title, font=_fit(d, title, "SpaceGrotesk.ttf", b"Bold", 560, 56, 28), fill=TEXT)
     if network_name:
         pill_font = _font("Inter.ttf", 24, b"Medium")
@@ -800,7 +803,7 @@ def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str =
 
     # Step / status badge
     colour = _KIND_COLOURS.get(status, SOFT)
-    label = status_label or f"Step {max(1, min(step, 5))} of 5"
+    label = status_label or f"Step {max(1, min(step, len(steps)))} of {len(steps)}"
     sf = _font("Inter.ttf", 24, b"SemiBold")
     sw = d.textlength(label, font=sf) + 64
     sx1 = W - 96
@@ -854,16 +857,22 @@ def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str =
             d.text((px0 + 34, top + i * 42 + 21), line, font=nf, fill=fill, anchor="lm")
 
     # Progress
-    sx, ex, gap, by = 96, 860, 12, 496
-    seg = (ex - sx - gap * 4) / 5
-    sf = _font("Inter.ttf", 18, b"SemiBold")
+    n_steps = len(steps)
+    sx, ex, gap = 96, 860, 12
+    by = 488 if any(trail) else 496
+    seg = (ex - sx - gap * (n_steps - 1)) / n_steps
+    sf = _font("Inter.ttf", 17 if n_steps > 5 else 18, b"SemiBold")
     done_all = status == "success"
-    for i, name in enumerate(WITHDRAW_STEPS):
+    for i, name in enumerate(steps):
         a = sx + i * (seg + gap)
         n = i + 1
         fill = accent if done_all or n <= step else TRACK
         d.rounded_rectangle([a, by, a + seg, by + 6], radius=3, fill=fill)
-        d.text((a, by + 16), name, font=sf, fill=TEXT if n == step else MUTED)
+        d.text((a, by + 14), name, font=sf, fill=TEXT if n == step else MUTED)
+        value = str(trail[i]) if i < len(trail) and trail[i] else ""
+        if value:
+            d.text((a, by + 38), value, font=_fit(d, value, "Inter.ttf", b"SemiBold", seg - 4, 17, 11),
+                   fill=_bright(accent, 0.45))
     if brand:
         d.text((W - 96, by + 12), brand, font=_font("Inter.ttf", 24, b"Bold"), fill=TEXT, anchor="rm")
 

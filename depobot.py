@@ -30,7 +30,7 @@ except ImportError:
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, MessageEntity,
-    CopyTextButton, Message
+    CopyTextButton, Message, Chat
 )
 from telegram.warnings import PTBUserWarning
 warnings.filterwarnings("ignore", message=r".*per_message=False", category=PTBUserWarning)
@@ -102,7 +102,7 @@ logging.getLogger("asyncio").addFilter(_ShutdownNoiseFilter())
 import traceback
 
 from address_card import (render_address_card, render_deposit_card, render_withdraw_card, render_dashboard_card, render_portfolio_card,
-                          render_transaction_card, render_breakdown_card)
+                          render_transaction_card, render_breakdown_card, network_tag, BANNER_ACCENTS)
 
 # Suppress noisy HTTP request logs from httpx and telegram
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -896,8 +896,18 @@ _CARD_ERROR_WORDS = ("not recognized", "not enough", "invalid", "insufficient", 
                      "exceeds", "unknown", "missing", "wrong")
 
 
-def withdraw_cards(step: int):
-    """Run a withdraw handler with card mode on; `step` is its place in the 5-step bar."""
+LAST_CARD = {}       # chat_id -> message_id of the newest withdraw/convert card
+FINAL_CARDS = set()  # (chat_id, message_id) cards that show a finished result (kept as receipts)
+
+
+def _msg_key(message):
+    chat_id, message_id = getattr(message, "chat_id", None), getattr(message, "message_id", None)
+    return (chat_id, message_id) if chat_id is not None and message_id is not None else None
+
+
+def _card_mode(kind: str, step: int):
+    """Run a withdraw/convert handler with card mode on. Every screen it sends or edits is
+    drawn as a step card, and the card already on screen is edited in place."""
     def deco(fn):
         @functools.wraps(fn)
         async def wrapper(update, context, *args, **kwargs):
@@ -908,13 +918,37 @@ def withdraw_cards(step: int):
             if state is not None:
                 state["step"] = step
                 return await fn(update, context, *args, **kwargs)
-            token = WITHDRAW_CARD.set({"step": step, "ud": context.user_data})
+            ud = context.user_data
+            message = getattr(update, "message", None)
+            state = {
+                "kind": kind, "step": step, "ud": ud,
+                "snapshot": {k: v for k, v in (ud or {}).items()
+                             if k.startswith("withdraw_") or k == "swap"},
+                "deferred": [], "reused": set(),
+                "user_msg": _msg_key(message),
+                "tapped": _msg_key(getattr(query, "message", None)) if query is not None else None,
+            }
+            token = WITHDRAW_CARD.set(state)
             try:
                 return await fn(update, context, *args, **kwargs)
             finally:
                 WITHDRAW_CARD.reset(token)
+                for key in state["deferred"]:
+                    if key not in state["reused"]:
+                        try:
+                            await context.bot.delete_message(key[0], key[1])
+                        except Exception:
+                            pass
         return wrapper
     return deco
+
+
+def withdraw_cards(step: int):
+    """Run a withdraw handler with card mode on; `step` is its place in the 5-step bar."""
+    return _card_mode("withdraw", step)
+
+
+convert_cards = _card_mode("convert", 0)
 
 
 def _plain_lines(text: str, parse_mode) -> list:
@@ -1008,6 +1042,136 @@ def withdraw_card_spec(text: str, parse_mode, state: dict) -> dict:
             "status": status, "status_label": label}
 
 
+def _pair_text(asset, network) -> str:
+    if not asset:
+        return ""
+    name = network_tag(NETWORKS.get(network, {}).get("name", network)) if network else ""
+    shown = TOKENS.get(asset, {}).get("symbol", asset) if asset in TOKENS else (
+        NETWORKS.get(network, {}).get("symbol", asset) if asset == network else asset)
+    return f"{shown} \u00b7 {name}" if name and name != shown else shown
+
+
+def _short_addr(address) -> str:
+    address = str(address or "")
+    return address if len(address) <= 14 else f"{address[:6]}\u2026{address[-4:]}"
+
+
+def _card_data(state: dict) -> dict:
+    """User data for the card, falling back to what the flow held when the handler started."""
+    data = dict(state.get("snapshot") or {})
+    data.update({k: v for k, v in (state.get("ud") or {}).items() if v is not None})
+    return data
+
+
+def withdraw_trail(state: dict) -> list:
+    """What the user picked so far, one value per withdraw step."""
+    data = _card_data(state)
+    network, token = data.get("withdraw_network"), data.get("withdraw_token")
+    symbol = (TOKENS.get(token, {}).get("symbol", token) if token
+              else NETWORKS.get(network, {}).get("symbol")) if network else None
+    amount = data.get("withdraw_amount")
+    memo = data.get("withdraw_memo")
+    return [
+        _pair_text(symbol, network) if symbol else "",
+        f"{_fmt_amount(amount)} {symbol or ''}".strip() if amount is not None else "",
+        _short_addr(data.get("withdraw_address")) if data.get("withdraw_address") else "",
+        f"Memo: {memo}"[:24] if memo else "",
+        "",
+    ]
+
+
+CONVERT_STEPS = ("Provider", "From", "To", "Amount", "Send to", "Review")
+
+
+def convert_trail(swap: dict) -> list:
+    dest = ""
+    if swap.get("dest_address"):
+        dest = _short_addr(swap["dest_address"]) if swap.get("dest_custom") else "Bot wallet"
+    return [
+        SWAP_PROVIDERS.get(swap.get("provider"), "") if swap.get("provider") else "",
+        _pair_text(swap.get("from_asset"), swap.get("from_network")),
+        _pair_text(swap.get("to_asset"), swap.get("to_network")),
+        f"{_fmt_amount(swap['amount'])} {swap.get('from_asset', '')}".strip() if swap.get("amount") else "",
+        dest,
+        "",
+    ]
+
+
+def convert_card_spec(text: str, parse_mode, state: dict) -> dict:
+    """Turn a convert screen's text into a convert step card."""
+    lines = _plain_lines(text, parse_mode)
+    swap = (state.get("ud") or {}).get("swap") or (state.get("snapshot") or {}).get("swap") or {}
+    head = lines[0].rstrip(":") if lines else "Convert"
+    body = lines[1:] if head.lower() in ("convert", "confirm swap", "swap submitted", "swap failed",
+                                         "swap status", "swap cancelled") else lines
+    rows, notes, i = [], [], 0
+    while i < len(body):
+        line = body[i]
+        m = re.match(r"^([A-Za-z][A-Za-z0-9 ./()]{0,30}?):\s*(.*)$", line)
+        if m and len(m.group(1).split()) <= 4 and not line.lower().startswith("http"):
+            label, value = m.group(1).strip(), m.group(2).strip()
+            if not value and i + 1 < len(body):
+                i += 1
+                value = body[i]
+            if label.lower() in ("from", "to") and swap:
+                pass
+            elif label.lower().startswith("min") and " Max:" in value:
+                lo, hi = value.split(" Max:", 1)
+                unit = hi.split()[-1] if len(hi.split()) > 1 else ""
+                rows += [("Min", f"{lo.strip()} {unit}".strip()), ("Max", hi.strip())]
+            elif value and len(value) <= 70:
+                rows.append((label, value))
+            else:
+                notes.append(line)
+        else:
+            notes.append(line)
+        i += 1
+
+    low, everything = head.lower(), " ".join(lines).lower()
+    if not swap.get("provider"):
+        step, title = 1, "Choose Provider"
+    elif not swap.get("from_asset"):
+        step, title = 2, "Swap From"
+    elif not swap.get("to_asset"):
+        step, title = 3, "Swap To"
+    elif not swap.get("amount"):
+        step, title = 4, "Enter Amount"
+    elif not swap.get("dest_address"):
+        step, title = 5, "Send To"
+    else:
+        step, title = 6, "Review Swap"
+    status = label = None
+    if "cancel" in everything and len(lines) <= 2:
+        title, status, label = "Swap Cancelled", "muted", "Cancelled"
+    elif low == "swap failed" or "expired" in everything and len(lines) <= 2:
+        title, status, label = ("Swap Failed", "failed", "Failed") if low == "swap failed" \
+            else ("Swap Expired", "error", "Expired")
+    elif low == "swap submitted":
+        step, title, status, label = 6, "Swap Submitted", "pending", "Submitted"
+    elif low == "swap status":
+        step, title = 6, "Swap Status"
+        if any(w in everything for w in ("completed", "settled", "done")):
+            status, label = "success", "Completed"
+        elif any(w in everything for w in ("failed", "refund", "invalid", "expired")):
+            status, label = "failed", "Not completed"
+        else:
+            status, label = "pending", "In progress"
+    elif low == "confirm swap":
+        step, title = 6, "Review Swap"
+    elif notes and len(notes) == 1 and not rows and notes[0].endswith(("...", "\u2026")):
+        status, label = "pending", "Working"
+    elif any(w in everything for w in _CARD_ERROR_WORDS + ("no route", "no assets", "no destination",
+                                                            "could not", "please enter")):
+        status, label = "error", "Check this"
+    symbol = swap.get("from_asset")
+    network = swap.get("from_network")
+    return {"title": title, "step": step, "rows": rows, "notes": notes,
+            "symbol": TOKENS.get(symbol, {}).get("symbol", symbol) if symbol else None,
+            "network_name": NETWORKS.get(network, {}).get("name") if network else None,
+            "status": status, "status_label": label, "kicker": "CONVERT", "steps": CONVERT_STEPS,
+            "trail": convert_trail(swap), "accent": BANNER_ACCENTS["convert"]}
+
+
 _AMOUNT_ERROR_TITLES = ("not enough balance", "invalid amount", "price unavailable")
 
 
@@ -1049,10 +1213,30 @@ def _withdraw_unit(network: str, token: str):
     return NETWORKS[network]["symbol"], 8
 
 
-async def withdraw_card_message(bot, chat_id, text, parse_mode, reply_markup):
-    """Send a withdraw card (rich message with in-text buttons, or photo) instead of text."""
+def _card_reuse_target(state: dict, chat_id):
+    """The card on screen that this handler should edit instead of sending a new message."""
+    for key in reversed(state.get("deferred") or []):
+        if key[0] == chat_id and key not in state.get("reused", ()):
+            return key[1]
+    last = LAST_CARD.get(chat_id)
+    if last is None or (chat_id, last) in FINAL_CARDS:
+        return None
+    if state.get("user_msg") and state["user_msg"][0] == chat_id:
+        return last
+    if state.get("tapped") == (chat_id, last):
+        return last
+    return None
+
+
+async def withdraw_card_message(bot, chat_id, text, parse_mode, reply_markup, target=None):
+    """Draw the screen as a withdraw/convert card and show it by editing the card already on
+    screen in place (editMessageMedia). Only sends a new photo when there is nothing to edit."""
     state = WITHDRAW_CARD.get() or {}
-    spec = withdraw_card_spec(text, parse_mode, state)
+    if state.get("kind") == "convert":
+        spec = convert_card_spec(text, parse_mode, state)
+    else:
+        spec = withdraw_card_spec(text, parse_mode, state)
+        spec["trail"] = withdraw_trail(state)
     try:
         brand = f"@{bot.username}" if getattr(bot, "username", None) else None
     except Exception:
@@ -1069,11 +1253,49 @@ async def withdraw_card_message(bot, chat_id, text, parse_mode, reply_markup):
     if unit_toggle:
         rows.insert(0, [unit_toggle])
     markup = InlineKeyboardMarkup(rows) if rows else None
+    if target is None and state:
+        target = _card_reuse_target(state, chat_id)
+    final = spec["status"] in ("success", "failed", "muted") or spec["status_label"] in ("Submitted", "Pending")
     token = WITHDRAW_CARD.set(None)
     try:
-        msg = await send_rich_screen(bot, chat_id, None, "", markup, image=png)
+        msg = None
+        if target is not None:
+            try:
+                msg = await bot.edit_message_media(
+                    chat_id=chat_id, message_id=target, media=InputMediaPhoto(png), reply_markup=markup
+                )
+            except Exception as e:
+                if "not modified" in str(e).lower():
+                    msg = Message(target, datetime.now(), Chat(chat_id, "private"))
+                else:
+                    logger.debug(f"Card edit in place failed, sending a new one: {e}")
+            if msg is True:
+                msg = Message(target, datetime.now(), Chat(chat_id, "private"))
         if msg is None:
-            msg = await bot.send_photo(chat_id=chat_id, photo=png, reply_markup=markup)
+            try:
+                msg = await bot.send_photo(chat_id=chat_id, photo=png, reply_markup=markup)
+            except Exception as e:
+                logger.warning(f"Card photo send failed, trying rich message: {e}")
+                msg = await send_rich_screen(bot, chat_id, None, "", markup, image=png)
+                if msg is None:
+                    raise
+            if target is not None:
+                try:
+                    await bot.delete_message(chat_id, target)
+                except Exception:
+                    pass
+                RICH_REPLACED[(chat_id, target)] = msg.message_id
+        if not hasattr(msg, "message_id"):
+            return msg
+        reused = state.get("reused")
+        if reused is not None:
+            if target is not None:
+                reused.add((chat_id, target))
+            reused.add((chat_id, msg.message_id))
+        LAST_CARD[chat_id] = msg.message_id
+        key = (chat_id, msg.message_id)
+        FINAL_CARDS.add(key) if final else FINAL_CARDS.discard(key)
+        _remember_owner(msg, CURRENT_USER_ID.get())
         return msg
     finally:
         WITHDRAW_CARD.reset(token)
@@ -1118,12 +1340,10 @@ def _install_withdraw_cards():
             seen = 0
             while key in RICH_REPLACED and seen < 10:
                 key, seen = (key[0], RICH_REPLACED[key]), seen + 1
-            try:
-                await self.delete_message(key[0], key[1])
-            except Exception:
-                pass
-            new = await withdraw_card_message(self, key[0], text, parse_mode, kwargs.get("reply_markup"))
-            RICH_REPLACED[key] = new.message_id
+            new = await withdraw_card_message(self, key[0], text, parse_mode, kwargs.get("reply_markup"),
+                                              target=key[1])
+            if new.message_id != key[1]:
+                RICH_REPLACED[key] = new.message_id
             return new
 
         wrapper.__name__ = name
@@ -1135,8 +1355,26 @@ def _install_withdraw_cards():
     _edit("edit_message_caption", lambda a, k: (k.get("caption"), k.get("parse_mode")))
     _edit("edit_message_media", lambda a, k: (getattr(k.get("media"), "caption", None),
                                               getattr(k.get("media"), "parse_mode", None)))
+    orig_delete = Bot.delete_message
+
+    async def delete_message(self, *args, **kwargs):
+        state = WITHDRAW_CARD.get()
+        chat_id = kwargs.get("chat_id", args[0] if args else None)
+        message_id = kwargs.get("message_id", args[1] if len(args) > 1 else None)
+        key = (chat_id, message_id)
+        if state is None or key == state.get("user_msg"):
+            return await orig_delete(self, *args, **kwargs)
+        if "deferred" not in state:
+            return await orig_delete(self, *args, **kwargs)
+        if key in state["reused"]:
+            return True
+        # Keep the screen until the handler shows its next card: that card edits it in place.
+        state["deferred"].append(key)
+        return True
+
     send_message.__doc__, send_photo.__doc__ = orig_send.__doc__, orig_photo.__doc__
-    Bot.send_message, Bot.send_photo = send_message, send_photo
+    delete_message.__doc__ = orig_delete.__doc__
+    Bot.send_message, Bot.send_photo, Bot.delete_message = send_message, send_photo, delete_message
 
 
 _install_withdraw_cards()
@@ -12099,6 +12337,7 @@ def _convert_amount_caption(swap: dict) -> str:
     )
 
 
+@convert_cards
 async def convert_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return ConversationHandler.END
@@ -12167,6 +12406,7 @@ async def _start_convert(bot, chat_id: int, user_id: int, context):
     return CONVERT_PROVIDER
 
 
+@convert_cards
 async def receive_convert_provider(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return ConversationHandler.END
@@ -12219,6 +12459,7 @@ async def receive_convert_provider(update: Update, context: ContextTypes.DEFAULT
     return CONVERT_FROM_ASSET
 
 
+@convert_cards
 async def convert_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     if not is_authorized(user_id):
@@ -12232,6 +12473,7 @@ async def convert_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+@convert_cards
 async def show_convert_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return ConversationHandler.END
@@ -12246,6 +12488,7 @@ async def show_convert_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+@convert_cards
 async def receive_convert_from_asset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return ConversationHandler.END
@@ -12291,6 +12534,7 @@ async def receive_convert_from_asset(update: Update, context: ContextTypes.DEFAU
     return CONVERT_TO_ASSET
 
 
+@convert_cards
 async def receive_convert_to_asset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return ConversationHandler.END
@@ -12355,6 +12599,7 @@ async def receive_convert_to_asset(update: Update, context: ContextTypes.DEFAULT
     return CONVERT_AMOUNT_AI
 
 
+@convert_cards
 async def receive_convert_amount_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     if not is_authorized(user_id):
@@ -12449,6 +12694,7 @@ def _is_valid_swap_dest(address: str, network: str) -> bool:
     return bool(is_valid_address(address, network))
 
 
+@convert_cards
 async def receive_convert_dest(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return ConversationHandler.END
@@ -12474,6 +12720,7 @@ async def receive_convert_dest(update: Update, context: ContextTypes.DEFAULT_TYP
     return await _show_convert_confirm(context, query.message.chat_id, user_id, swap, query=query)
 
 
+@convert_cards
 async def receive_convert_dest_address(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     if not is_authorized(user_id):
@@ -12753,6 +13000,7 @@ async def _confirm_lifi_swap(query, swap: dict, user_id: int):
     )
 
 
+@convert_cards
 async def confirm_convert_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Create the swap order and send the source asset from the user's wallet."""
     if not await check_callback_auth(update):
@@ -12903,6 +13151,7 @@ async def confirm_convert_ai(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
 
 
+@convert_cards
 async def swap_status_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Refresh a swap's status from SideShift."""
     if not await check_callback_auth(update):
@@ -12957,6 +13206,7 @@ async def swap_status_callback(update: Update, context: ContextTypes.DEFAULT_TYP
             logger.error(f"Swap status edit failed: {e}")
 
 
+@convert_cards
 async def cancel_convert(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return ConversationHandler.END
