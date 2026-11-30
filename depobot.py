@@ -1045,7 +1045,7 @@ def withdraw_card_spec(text: str, parse_mode, state: dict) -> dict:
 def _pair_text(asset, network) -> str:
     if not asset:
         return ""
-    name = network_tag(NETWORKS.get(network, {}).get("name", network)) if network else ""
+    name = network_tag(swap_network_name(network)) if network else ""
     shown = TOKENS.get(asset, {}).get("symbol", asset) if asset in TOKENS else (
         NETWORKS.get(network, {}).get("symbol", asset) if asset == network else asset)
     return f"{shown} \u00b7 {name}" if name and name != shown else shown
@@ -1136,7 +1136,7 @@ def convert_card_spec(text: str, parse_mode, state: dict) -> dict:
         step, title = 3, "Swap To"
     elif not swap.get("amount"):
         step, title = 4, "Enter Amount"
-    elif not swap.get("dest_address"):
+    elif not swap.get("dest_address") or (swap_memo_label(swap.get("to_network")) and "dest_memo" not in swap):
         step, title = 5, "Send To"
     else:
         step, title = 6, "Review Swap"
@@ -2095,6 +2095,7 @@ CONVERT_FROM_ASSET, CONVERT_TO_ASSET, CONVERT_AMOUNT_AI = range(12, 15)
 WITHDRAW_QUICK_NETWORK = 15
 CONVERT_PROVIDER = 16
 CONVERT_DEST, CONVERT_DEST_ADDRESS = range(17, 19)
+CONVERT_DEST_MEMO = 41
 WITHDRAW_MEMO = 19
 IMPORT_PHRASE, IMPORT_CONFIRM = range(20, 22)
 WITHDRAW_QUICK_ASSET = 22
@@ -2412,6 +2413,9 @@ def format_ist(ts) -> str:
 
 def tx_explorer_url(network: str, tx_hash: str) -> str:
     """Build the explorer URL for a transaction on a given network."""
+    external = SWAP_EXTERNAL_NETWORKS.get(network)
+    if external:
+        return external["explorer"].format(tx_hash)
     explorer = NETWORKS.get(network, {}).get("explorer", "")
     if network == "TRON":
         return f"{explorer}/#/transaction/{tx_hash}"
@@ -11896,7 +11900,99 @@ SIDESHIFT_PAIRS = {
     ("USDC", "BSC"): ("USDC", "bsc"),
     ("USDC", "POLYGON"): ("USDC", "polygon"),
     ("USDC", "SOLANA"): ("USDC", "solana"),
+    ("GRAM", "TON"): ("GRAM", "ton"),
+    ("DAI", "ETH"): ("DAI", "ethereum"),
+    ("DAI", "POLYGON"): ("DAI", "polygon"),
+    ("WBTC", "ETH"): ("WBTC", "ethereum"),
+    ("WBTC", "POLYGON"): ("WBTC", "polygon"),
+    ("WETH", "ETH"): ("WETH", "ethereum"),
+    ("WETH", "POLYGON"): ("WETH", "polygon"),
+    ("LINK", "ETH"): ("LINK", "ethereum"),
+    ("LINK", "BSC"): ("LINK", "bsc"),
+    ("LINK", "POLYGON"): ("LINK", "polygon"),
+    ("UNI", "ETH"): ("UNI", "ethereum"),
+    ("UNI", "BSC"): ("UNI", "bsc"),
+    ("UNI", "POLYGON"): ("UNI", "polygon"),
+    ("AAVE", "ETH"): ("AAVE", "ethereum"),
+    ("AAVE", "POLYGON"): ("AAVE", "polygon"),
+    ("SHIB", "ETH"): ("SHIB", "ethereum"),
+    ("PEPE", "ETH"): ("PEPE", "ethereum"),
+    ("CAKE", "BSC"): ("CAKE", "bsc"),
+    ("FDUSD", "BSC"): ("FDUSD", "bsc"),
+    ("BONK", "SOLANA"): ("BONK", "solana"),
+    ("JUP", "SOLANA"): ("JUP", "solana"),
+    ("WIF", "SOLANA"): ("WIF", "solana"),
 }
+
+# Chains the bot has no wallet on: swaps can still deliver these coins to the user's own address.
+_B58 = "1-9A-HJ-NP-Za-km-z"
+SWAP_EXTERNAL_NETWORKS = {
+    "XRPL": {"name": "XRP Ledger", "symbol": "XRP", "re": rf"^r[{_B58}]{{24,34}}$",
+             "memo": "Destination Tag", "explorer": "https://livenet.xrpl.org/transactions/{}"},
+    "DOGECOIN": {"name": "Dogecoin", "symbol": "DOGE", "re": rf"^[DA9][{_B58}]{{25,34}}$",
+                 "explorer": "https://blockchair.com/dogecoin/transaction/{}"},
+    "CARDANO": {"name": "Cardano", "symbol": "ADA", "re": rf"^(addr1[0-9a-z]{{50,120}}|(Ae2|DdzFF)[{_B58}]{{50,120}})$",
+                "explorer": "https://cardanoscan.io/transaction/{}"},
+    "AVAX": {"name": "Avalanche C-Chain", "symbol": "AVAX", "evm": True,
+             "explorer": "https://snowtrace.io/tx/{}"},
+    "POLKADOT": {"name": "Polkadot", "symbol": "DOT", "re": rf"^1[{_B58}]{{45,47}}$",
+                 "explorer": "https://polkadot.subscan.io/extrinsic/{}"},
+    "BCH": {"name": "Bitcoin Cash", "symbol": "BCH",
+            "re": rf"^((bitcoincash:)?[qp][02-9ac-hj-np-z]{{41}}|[13][{_B58}]{{25,34}})$",
+            "explorer": "https://blockchair.com/bitcoin-cash/transaction/{}"},
+    "STELLAR": {"name": "Stellar", "symbol": "XLM", "re": r"^G[A-Z2-7]{55}$", "memo": "Memo",
+                "explorer": "https://stellar.expert/explorer/public/tx/{}"},
+    "NEAR": {"name": "NEAR", "symbol": "NEAR", "re": r"^([0-9a-f]{64}|([a-z0-9_-]+\.)+near)$",
+             "explorer": "https://nearblocks.io/txns/{}"},
+    "APTOS": {"name": "Aptos", "symbol": "APT", "re": r"^0x[0-9a-fA-F]{1,64}$",
+              "explorer": "https://explorer.aptoslabs.com/txn/{}?network=mainnet"},
+    "SUI": {"name": "Sui", "symbol": "SUI", "re": r"^0x[0-9a-fA-F]{64}$",
+            "explorer": "https://suivision.xyz/txblock/{}"},
+    "COSMOS": {"name": "Cosmos Hub", "symbol": "ATOM", "re": r"^cosmos1[02-9ac-hj-np-z]{38}$", "memo": "Memo",
+               "explorer": "https://www.mintscan.io/cosmos/tx/{}"},
+    "HEDERA": {"name": "Hedera", "symbol": "HBAR", "re": r"^0\.0\.\d{1,12}$", "memo": "Memo",
+               "explorer": "https://hashscan.io/mainnet/transaction/{}"},
+    "ALGORAND": {"name": "Algorand", "symbol": "ALGO", "re": r"^[A-Z2-7]{58}$", "memo": "Note",
+                 "explorer": "https://allo.info/tx/{}"},
+    "ARBITRUM": {"name": "Arbitrum", "symbol": "ETH", "evm": True, "explorer": "https://arbiscan.io/tx/{}"},
+    "BASE": {"name": "Base", "symbol": "ETH", "evm": True, "explorer": "https://basescan.org/tx/{}"},
+    "OPTIMISM": {"name": "Optimism", "symbol": "ETH", "evm": True,
+                 "explorer": "https://optimistic.etherscan.io/tx/{}"},
+}
+SWAP_EXTERNAL_PAIRS = {
+    ("XRP", "XRPL"): ("XRP", "ripple"),
+    ("DOGE", "DOGECOIN"): ("DOGE", "doge"),
+    ("ADA", "CARDANO"): ("ADA", "cardano"),
+    ("AVAX", "AVAX"): ("AVAX", "avax"),
+    ("USDT", "AVAX"): ("USDT", "avax"),
+    ("USDC", "AVAX"): ("USDC", "avax"),
+    ("DOT", "POLKADOT"): ("DOT", "polkadot"),
+    ("BCH", "BCH"): ("BCH", "bitcoincash"),
+    ("XLM", "STELLAR"): ("XLM", "stellar"),
+    ("NEAR", "NEAR"): ("NEAR", "near"),
+    ("APT", "APTOS"): ("APT", "aptos"),
+    ("SUI", "SUI"): ("SUI", "sui"),
+    ("ATOM", "COSMOS"): ("ATOM", "cosmos"),
+    ("HBAR", "HEDERA"): ("HBAR", "hedera"),
+    ("ALGO", "ALGORAND"): ("ALGO", "algorand"),
+    ("ETH", "ARBITRUM"): ("ETH", "arbitrum"),
+    ("ARB", "ARBITRUM"): ("ARB", "arbitrum"),
+    ("USDC", "ARBITRUM"): ("USDC", "arbitrum"),
+    ("ETH", "BASE"): ("ETH", "base"),
+    ("USDC", "BASE"): ("USDC", "base"),
+    ("ETH", "OPTIMISM"): ("ETH", "optimism"),
+    ("OP", "OPTIMISM"): ("OP", "optimism"),
+}
+SIDESHIFT_PAIRS.update(SWAP_EXTERNAL_PAIRS)
+
+
+def swap_network_name(network: str) -> str:
+    return (NETWORKS.get(network) or SWAP_EXTERNAL_NETWORKS.get(network) or {}).get("name", network)
+
+
+def swap_memo_label(network: str):
+    """Name of the memo/tag field the destination chain may need, or None."""
+    return SWAP_EXTERNAL_NETWORKS.get(network, {}).get("memo")
 
 SWAP_FINAL_STATUSES = {"settled", "refunded", "expired"}
 
@@ -12113,8 +12209,8 @@ def swap_pair_key(asset: str, network: str) -> str:
 
 
 def swap_pair_label(asset: str, network: str) -> str:
-    net_name = NETWORKS.get(network, {}).get("name", network)
-    if asset == NETWORKS.get(network, {}).get("symbol"):
+    net_name = swap_network_name(network)
+    if asset == (NETWORKS.get(network) or SWAP_EXTERNAL_NETWORKS.get(network) or {}).get("symbol"):
         if network == "OPBNB":
             return f"{asset} ({net_name} native)"
         return f"{asset} ({net_name})"
@@ -12155,7 +12251,7 @@ class SideShift:
 
     @staticmethod
     async def create_variable_shift(
-        from_pair, to_pair, settle_address: str, refund_address: str
+        from_pair, to_pair, settle_address: str, refund_address: str, settle_memo: str = None
     ) -> dict:
         d_coin, d_net = from_pair
         s_coin, s_net = to_pair
@@ -12168,6 +12264,8 @@ class SideShift:
             "depositNetwork": d_net,
             "settleNetwork": s_net,
         }
+        if settle_memo:
+            payload["settleMemo"] = settle_memo
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
@@ -12306,10 +12404,9 @@ def _convert_from_view(swap: dict):
 
 
 def _convert_to_view(targets: list, swap: dict):
-    keyboard = [
-        [ikb(swap_pair_label(a, n), callback_data=f"swap_to:{swap_pair_key(a, n)}", token=a)]
-        for (a, n) in targets
-    ]
+    buttons = [ikb(swap_pair_label(a, n), callback_data=f"swap_to:{swap_pair_key(a, n)}", token=a)
+               for (a, n) in targets]
+    keyboard = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
     keyboard.append(_swap_cancel_row("from"))
     caption = (
         f"{h_html('convert', 'Convert')}\n\n"
@@ -12364,8 +12461,14 @@ async def convert_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         caption, keyboard = _convert_to_view(targets, swap)
         state = CONVERT_TO_ASSET
+    elif target == "dest" and "amount" in swap and swap.get("to_network") in SWAP_EXTERNAL_NETWORKS:
+        swap.pop("dest_address", None)
+        swap.pop("dest_memo", None)
+        caption, keyboard = _convert_dest_address_caption(swap), [_swap_cancel_row("amount")]
+        state = CONVERT_DEST_ADDRESS
     elif target == "dest" and "amount" in swap:
         swap.pop("dest_address", None)
+        swap.pop("dest_memo", None)
         caption, keyboard = _convert_dest_view(query.from_user.id, swap)
         state = CONVERT_DEST
     else:
@@ -12643,7 +12746,16 @@ async def receive_convert_amount_ai(update: Update, context: ContextTypes.DEFAUL
 
     swap["amount"] = str(amount)
     swap.pop("dest_address", None)
+    swap.pop("dest_memo", None)
     context.user_data["swap"] = swap
+
+    if swap["to_network"] in SWAP_EXTERNAL_NETWORKS:
+        swap["dest_custom"] = True
+        await context.bot.send_message(
+            chat_id=update.message.chat_id, text=_convert_dest_address_caption(swap),
+            parse_mode="HTML", reply_markup=InlineKeyboardMarkup([_swap_cancel_row("amount")])
+        )
+        return CONVERT_DEST_ADDRESS
 
     caption, keyboard = _convert_dest_view(user_id, swap)
     await context.bot.send_photo(
@@ -12671,24 +12783,31 @@ def _convert_dest_view(user_id: int, swap: dict):
         f"{h_html('convert', 'Convert')}\n\n"
         f"You send: <code>{esc(_fmt_amount(swap['amount']))} {esc(swap['from_asset'])}</code> "
         f"({esc(NETWORKS[swap['from_network']]['name'])})\n"
-        f"You receive: <b>{esc(to_asset)}</b> ({esc(NETWORKS[to_network]['name'])})\n\n"
+        f"You receive: <b>{esc(to_asset)}</b> ({esc(swap_network_name(to_network))})\n\n"
         f"<b>Where do you want to receive the {esc(to_asset)}?</b>"
     )
     return caption, keyboard
 
 
 def _convert_dest_address_caption(swap: dict, error: str = None) -> str:
-    network_name = NETWORKS[swap["to_network"]]["name"]
+    network_name = swap_network_name(swap["to_network"])
+    memo = swap_memo_label(swap["to_network"])
     return (
         f"{h_html('convert', 'Convert')}\n\n"
         + (f"<b>{esc(error)}</b>\n\n" if error else "")
         + f"<b>Send the {esc(swap['to_asset'])} address on {esc(network_name)} "
         f"where you want to receive the swapped funds:</b>\n\n"
-        f"<i>Double-check the address and network. Funds sent to a wrong address cannot be recovered.</i>"
+        + (f"<i>You can add a {esc(memo)} in the next step.</i>\n" if memo else "")
+        + "<i>Double-check the address and network. Funds sent to a wrong address cannot be recovered.</i>"
     )
 
 
 def _is_valid_swap_dest(address: str, network: str) -> bool:
+    external = SWAP_EXTERNAL_NETWORKS.get(network)
+    if external:
+        if external.get("evm"):
+            return Web3.is_address(address)
+        return bool(re.match(external["re"], address))
     if NETWORKS.get(network, {}).get("type") == "evm":
         return Web3.is_address(address)
     return bool(is_valid_address(address, network))
@@ -12739,19 +12858,87 @@ async def receive_convert_dest_address(update: Update, context: ContextTypes.DEF
         await context.bot.send_message(
             chat_id=update.message.chat_id,
             text=_convert_dest_address_caption(
-                swap, f"That is not a valid {NETWORKS[swap['to_network']]['name']} address."
+                swap, f"That is not a valid {swap_network_name(swap['to_network'])} address."
             ),
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([_swap_cancel_row("dest")])
         )
         return CONVERT_DEST_ADDRESS
 
-    if NETWORKS[swap["to_network"]]["type"] == "evm":
+    if NETWORKS.get(swap["to_network"], {}).get("type") == "evm" or \
+            SWAP_EXTERNAL_NETWORKS.get(swap["to_network"], {}).get("evm"):
         address = Web3.to_checksum_address(address)
     bot_wallet = db.get_wallet(user_id, swap["to_network"])
     swap["dest_address"] = address
     swap["dest_custom"] = not (bot_wallet and bot_wallet["address"].lower() == address.lower())
+    swap.pop("dest_memo", None)
+    memo = swap_memo_label(swap["to_network"])
+    if memo:
+        context.user_data["swap"] = swap
+        await context.bot.send_message(
+            chat_id=update.message.chat_id, text=_convert_dest_memo_caption(swap), parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(_convert_dest_memo_keyboard(swap))
+        )
+        return CONVERT_DEST_MEMO
     return await _show_convert_confirm(context, update.message.chat_id, user_id, swap)
+
+
+def _convert_dest_memo_caption(swap: dict, error: str = None) -> str:
+    memo = swap_memo_label(swap["to_network"])
+    return (
+        f"{h_html('convert', 'Convert')}\n\n"
+        + (f"<b>{esc(error)}</b>\n\n" if error else "")
+        + f"<b>{esc(memo)}:</b> reply with the {esc(memo.lower())} for this address.\n\n"
+        f"<i>Exchanges usually need one, or the funds are lost. "
+        f"If it's your own wallet, tap No {esc(memo)}.</i>"
+    )
+
+
+def _convert_dest_memo_keyboard(swap: dict) -> list:
+    memo = swap_memo_label(swap["to_network"])
+    return [[ikb(f"No {memo} - Skip", callback_data="swap_memo_skip", emoji_fallback="\u23ed")],
+            _swap_cancel_row("dest")]
+
+
+@convert_cards
+async def receive_convert_dest_memo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Optional memo / destination tag for coins sent to an outside address."""
+    query = update.callback_query
+    if query:
+        if not await check_callback_auth(update):
+            return ConversationHandler.END
+        await query.answer()
+        user_id, chat_id = query.from_user.id, query.message.chat_id
+    else:
+        user_id, chat_id = update.effective_user.id, update.message.chat_id
+        if not is_authorized(user_id):
+            return ConversationHandler.END
+    swap = context.user_data.get("swap") or {}
+    if "dest_address" not in swap:
+        return ConversationHandler.END
+    if query:
+        swap["dest_memo"] = ""
+        return await _show_convert_confirm(context, chat_id, user_id, swap, query=query)
+
+    memo = (update.message.text or "").strip()
+    try:
+        await update.message.delete()
+    except Exception:
+        pass
+    label = swap_memo_label(swap["to_network"])
+    error = None
+    if swap["to_network"] == "XRPL" and not (memo.isdigit() and int(memo) <= 4294967295):
+        error = "A destination tag is a number, e.g. 123456."
+    elif len(memo.encode()) > 100:
+        error = f"That {label.lower()} is too long."
+    if error:
+        await context.bot.send_message(
+            chat_id=chat_id, text=_convert_dest_memo_caption(swap, error), parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(_convert_dest_memo_keyboard(swap))
+        )
+        return CONVERT_DEST_MEMO
+    swap["dest_memo"] = memo
+    return await _show_convert_confirm(context, chat_id, user_id, swap)
 
 
 async def _show_convert_confirm(context, chat_id: int, user_id: int, swap: dict, query=None):
@@ -12821,9 +13008,12 @@ async def _show_convert_confirm(context, chat_id: int, user_id: int, swap: dict,
         f"You send: <code>{esc(_fmt_amount(amount))} {esc(from_asset)}</code> "
         f"({esc(NETWORKS[swap['from_network']]['name'])})\n"
         f"You receive: <code>\u2248 {esc(_fmt_amount(estimated.quantize(Decimal('0.00000001'))))} "
-        f"{esc(swap['to_asset'])}</code> ({esc(NETWORKS[swap['to_network']]['name'])})\n"
+        f"{esc(swap['to_asset'])}</code> ({esc(swap_network_name(swap['to_network']))})\n"
         f"Live rate: <code>1 {esc(from_asset)} \u2248 {esc(_fmt_amount(rate))} {esc(swap['to_asset'])}</code>\n\n"
-        f"Receive at ({dest_label}):\n<code>{esc(dest_address)}</code>\n\n"
+        f"Receive at ({dest_label}):\n<code>{esc(dest_address)}</code>\n"
+        + (f"{esc(swap_memo_label(swap['to_network']))}: <code>{esc(swap['dest_memo'])}</code>\n"
+           if swap.get("dest_memo") else "")
+        + "\n"
         f"{footer}"
     )
     await show(caption, keyboard)
@@ -13051,6 +13241,7 @@ async def confirm_convert_ai(update: Update, context: ContextTypes.DEFAULT_TYPE)
         SIDESHIFT_PAIRS[(to_asset, to_network)],
         settle_address=dest_address,
         refund_address=source_wallet["address"],
+        settle_memo=swap.get("dest_memo") or None,
     )
     if "error" in shift:
         await query.edit_message_caption(
@@ -13064,6 +13255,13 @@ async def confirm_convert_ai(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     shift_id = shift.get("id", "")
     deposit_address = shift.get("depositAddress", "")
+    deposit_memo = shift.get("depositMemo") or None
+    if deposit_memo and from_network != "TON":
+        await query.edit_message_caption(
+            caption=f"{h_html('convert', 'Swap Failed')}\n\n<b>Provider asked for a deposit memo the bot can't send on this network.</b>",
+            parse_mode="HTML"
+        )
+        return
     if not deposit_address:
         await query.edit_message_caption(
             caption=f"{h_html('convert', 'Swap Failed')}\n\n<b>Provider returned no deposit address.</b>",
@@ -13104,7 +13302,7 @@ async def confirm_convert_ai(update: Update, context: ContextTypes.DEFAULT_TYPE)
             )
         else:
             result = await WithdrawalHandler.withdraw(
-                from_network, private_key, deposit_address, amount
+                from_network, private_key, deposit_address, amount, memo=deposit_memo
             )
     except Exception as e:
         logger.error(f"Swap deposit send error: {e}")
@@ -14090,6 +14288,10 @@ def main():
                     filters.TEXT & ~filters.COMMAND,
                     receive_convert_dest_address
                 )
+            ],
+            CONVERT_DEST_MEMO: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, receive_convert_dest_memo),
+                CallbackQueryHandler(receive_convert_dest_memo, pattern=r"^swap_memo_skip$"),
             ]
         },
         fallbacks=[
