@@ -684,6 +684,15 @@ async def send_rich_screen(bot, chat_id, banner_name, caption, keyboard,
     back to the classic photo + inline keyboard."""
     if WITHDRAW_CARD.get() is not None and image is None and card is None and caption:
         return await withdraw_card_message(bot, chat_id, caption, parse_mode, keyboard)
+    reuse = SCREEN_REUSE.get()
+    if reuse is not None and edit_message_id is None and WITHDRAW_CARD.get() is None:
+        key = _take_reuse(reuse, chat_id)
+        if key is not None:
+            msg = await send_rich_screen(bot, chat_id, banner_name, caption, keyboard, parse_mode, qr,
+                                         card, image, edit_message_id=key[1])
+            if msg is not None:
+                reuse["used"].add(key)
+                return msg
     if not RICH_MESSAGES_ENABLED or time.time() < _RICH_STATE["retry_after"]:
         return None
     caption_html = tg_html(caption) if parse_mode == "Markdown" else caption
@@ -777,14 +786,33 @@ def _is_classic_photo(message, key) -> bool:
             and "rich_message" not in (getattr(message, "api_kwargs", None) or {}))
 
 
+def _edit_note(data) -> str:
+    """Short status line for a card edited in place, picked from the tapped button."""
+    d = (data or "").lower()
+    if "breakdown" in d:
+        return "Breakdown"
+    if "refresh" in d:
+        return "Refreshed"
+    if d.startswith("balance"):
+        return "Balance updated"
+    return "Updated"
+
+
+def _with_edit_note(caption_html: str, note: str) -> str:
+    line = f"{ui('refresh')}  <i>{esc(note)} \u00b7 {ist_clock()}</i>"
+    return f"{caption_html}\n\n{line}" if caption_html else line
+
+
 async def edit_photo_in_place(bot, message, png, markup, caption_html: str = "",
-                              banner: str = None, qr: str = None) -> bool:
+                              banner: str = None, qr: str = None, note: str = "Updated") -> bool:
     """Show the picture screen by editing the message already on screen instead of deleting
     it and sending a new one: as a rich message (in-text buttons) when Telegram allows it,
     else by swapping the photo of a classic photo message (editMessageMedia)."""
     key = _msg_key(message)
     if key is None or not png:
         return False
+    if note:
+        caption_html = _with_edit_note(caption_html or "", note)
 
     async def as_rich():
         return bool(await send_rich_screen(bot, key[0], banner, caption_html or "", markup,
@@ -833,7 +861,8 @@ async def replace_with_card_photo(query, card: dict, keyboard):
     try:
         bot = query.get_bot()
         png = await _render_card_png(bot, card)
-        if await edit_photo_in_place(bot, query.message, png, keyboard, card.get("caption", "")):
+        if await edit_photo_in_place(bot, query.message, png, keyboard, card.get("caption", ""),
+                                     note=_edit_note(query.data)):
             return True
         msg = await bot.send_photo(chat_id=query.message.chat_id, photo=png, reply_markup=keyboard)
     except Exception as e:
@@ -860,7 +889,8 @@ async def replace_with_rich(query, banner_name, caption, keyboard,
             png = None
         cap = card["caption"] if card and not image else (
             tg_html(caption) if parse_mode == "Markdown" else caption)
-        if png and await edit_photo_in_place(bot, query.message, png, keyboard, cap, banner_name, qr):
+        if png and await edit_photo_in_place(bot, query.message, png, keyboard, cap, banner_name, qr,
+                                             note=_edit_note(getattr(query, "data", None))):
             return True
     msg = await send_rich_screen(
         query.get_bot(), query.message.chat_id, banner_name, caption, keyboard, parse_mode, qr, card,
@@ -968,6 +998,7 @@ _install_rich_edit_redirects()
 # Withdrawal screens are image-only: while a withdraw handler runs, every message it
 # sends or edits is drawn as a withdraw card (see render_withdraw_card) with its buttons.
 WITHDRAW_CARD = contextvars.ContextVar("withdraw_card", default=None)
+SCREEN_REUSE = contextvars.ContextVar("screen_reuse", default=None)
 _EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200B\u200D\u20E3]")
 _CARD_ERROR_WORDS = ("not recognized", "not enough", "invalid", "insufficient", "not found", "not available",
                      "unavailable", "no wallet", "not supported", "too low", "too small", "minimum",
@@ -1019,6 +1050,37 @@ def _card_mode(kind: str, step: int):
                             pass
         return wrapper
     return deco
+
+
+def reuse_screens(fn):
+    """Run a handler so the screen it deletes is edited into the next screen it sends
+    (rich edit in place) instead of being deleted and sent again."""
+    @functools.wraps(fn)
+    async def wrapper(update, context, *args, **kwargs):
+        if SCREEN_REUSE.get() is not None or WITHDRAW_CARD.get() is not None:
+            return await fn(update, context, *args, **kwargs)
+        state = {"deferred": [], "used": set(), "tried": set(),
+                 "user_msg": _msg_key(getattr(update, "message", None))}
+        token = SCREEN_REUSE.set(state)
+        try:
+            return await fn(update, context, *args, **kwargs)
+        finally:
+            SCREEN_REUSE.reset(token)
+            for key in state["deferred"]:
+                if key not in state["used"]:
+                    try:
+                        await context.bot.delete_message(key[0], key[1])
+                    except Exception:
+                        pass
+    return wrapper
+
+
+def _take_reuse(state: dict, chat_id):
+    for key in reversed(state["deferred"]):
+        if key[0] == chat_id and key not in state["used"] and key not in state["tried"]:
+            state["tried"].add(key)
+            return key
+    return None
 
 
 def withdraw_cards(step: int):
@@ -1306,6 +1368,50 @@ def _card_reuse_target(state: dict, chat_id):
     return None
 
 
+def card_caption(spec: dict, state: dict) -> str:
+    """Caption under a withdraw/convert card: its title and everything picked so far."""
+    data = _card_data(state)
+    lines = [f"<b>{esc(spec.get('title') or 'Withdraw')}</b>"]
+    used = set()
+
+    def add(label, value, code=False):
+        if value in (None, ""):
+            return
+        used.add(label.lower())
+        value = esc(str(value))
+        lines.append(f"{esc(label)}:  " + (f"<code>{value}</code>" if code else f"<b>{value}</b>"))
+
+    if state.get("kind") == "convert":
+        swap = data.get("swap") or {}
+        add("Provider", SWAP_PROVIDERS.get(swap.get("provider")) if swap.get("provider") else None)
+        if swap.get("from_asset"):
+            add("From", _pair_text(swap.get("from_asset"), swap.get("from_network")))
+        if swap.get("to_asset"):
+            add("To", _pair_text(swap.get("to_asset"), swap.get("to_network")))
+        if swap.get("amount"):
+            add("Amount", f"{_fmt_amount(swap['amount'])} {swap.get('from_asset', '')}".strip())
+        if swap.get("dest_address"):
+            custom = bool(swap.get("dest_custom"))
+            add("Send to", swap["dest_address"] if custom else "Bot wallet", code=custom)
+        add("Memo", swap.get("dest_memo"), code=True)
+    else:
+        trail = withdraw_trail(state)
+        add("Asset", trail[0])
+        add("Amount", trail[1])
+        add("Address", data.get("withdraw_address"), code=True)
+        add("Memo", data.get("withdraw_memo"), code=True)
+    alias = {"token": "asset", "network": "asset", "to": "address", "destination": "address",
+             "comment": "memo", "send to": "address"}
+    for label, value in spec.get("rows") or []:
+        low = label.lower()
+        key = alias.get(low, low)
+        if key in used or (key == "address" and "send to" in used) or len(lines) >= 12:
+            continue
+        add(key.title() if key != low else label, value,
+            code="hash" in low or key in ("address", "memo"))
+    return "\n".join(lines)
+
+
 async def withdraw_card_message(bot, chat_id, text, parse_mode, reply_markup, target=None):
     """Draw the screen as a withdraw/convert card and show it by editing the card already on
     screen in place (editMessageMedia). Only sends a new photo when there is nothing to edit."""
@@ -1334,17 +1440,20 @@ async def withdraw_card_message(bot, chat_id, text, parse_mode, reply_markup, ta
     if target is None and state:
         target = _card_reuse_target(state, chat_id)
     final = spec["status"] in ("success", "failed", "muted") or spec["status_label"] in ("Submitted", "Pending")
+    caption = card_caption(spec, state)
     token = WITHDRAW_CARD.set(None)
     try:
         msg = None
         if target is not None:
             target_msg = Message(target, datetime.now(), Chat(chat_id, "private"))
-            if await edit_photo_in_place(bot, target_msg, png, markup):
+            if await edit_photo_in_place(bot, target_msg, png, markup, caption,
+                                         note=spec.get("status_label") or "Updated"):
                 msg = target_msg
         if msg is None:
-            msg = await send_rich_screen(bot, chat_id, None, "", markup, image=png)
+            msg = await send_rich_screen(bot, chat_id, None, caption, markup, image=png)
             if msg is None:
-                msg = await bot.send_photo(chat_id=chat_id, photo=png, reply_markup=markup)
+                msg = await bot.send_photo(chat_id=chat_id, photo=png, caption=caption,
+                                           parse_mode="HTML", reply_markup=markup)
             if target is not None:
                 try:
                     await bot.delete_message(chat_id, target)
@@ -1444,6 +1553,52 @@ def _install_withdraw_cards():
 
 
 _install_withdraw_cards()
+
+
+def _install_screen_reuse():
+    from telegram import Bot
+
+    orig_delete, orig_photo = Bot.delete_message, Bot.send_photo
+
+    async def delete_message(self, *args, **kwargs):
+        state = SCREEN_REUSE.get()
+        if state is None or WITHDRAW_CARD.get() is not None:
+            return await orig_delete(self, *args, **kwargs)
+        key = (kwargs.get("chat_id", args[0] if args else None),
+               kwargs.get("message_id", args[1] if len(args) > 1 else None))
+        if key == state["user_msg"]:
+            return await orig_delete(self, *args, **kwargs)
+        if key in state["used"]:
+            return True
+        if key not in state["deferred"]:
+            state["deferred"].append(key)
+        return True
+
+    async def send_photo(self, *args, **kwargs):
+        state = SCREEN_REUSE.get()
+        if state is None or WITHDRAW_CARD.get() is not None or kwargs.get("photo") is None:
+            return await orig_photo(self, *args, **kwargs)
+        key = _take_reuse(state, kwargs.get("chat_id", args[0] if args else None))
+        if key is not None and key not in RICH_TEXT_TARGETS:
+            photo = kwargs["photo"]
+            media = InputMediaPhoto(photo, caption=kwargs.get("caption"), parse_mode=kwargs.get("parse_mode"))
+            try:
+                msg = await self.edit_message_media(chat_id=key[0], message_id=key[1], media=media,
+                                                    reply_markup=kwargs.get("reply_markup"))
+                if hasattr(msg, "message_id"):
+                    state["used"].add(key)
+                    return msg
+            except Exception as e:
+                logger.debug(f"Screen edit in place failed, sending a new one: {e}")
+            if hasattr(photo, "seek"):
+                photo.seek(0)
+        return await orig_photo(self, *args, **kwargs)
+
+    delete_message.__doc__, send_photo.__doc__ = orig_delete.__doc__, orig_photo.__doc__
+    Bot.delete_message, Bot.send_photo = delete_message, send_photo
+
+
+_install_screen_reuse()
 
 
 _KNOWN_BOT_CHATS = {}
@@ -7002,10 +7157,12 @@ async def build_balance_screen(wallets: list, bot=None):
     return caption, png
 
 
-async def send_image_screen(bot, chat_id, banner_name, caption_html, keyboard, png, edit=None):
+async def send_image_screen(bot, chat_id, banner_name, caption_html, keyboard, png, edit=None,
+                            note: str = "Balance updated"):
     """Show an image screen: edit `edit` (the message on screen) in place when possible,
     else send it as a rich message (classic photo as a fallback) and remove `edit`."""
-    if edit is not None and await edit_photo_in_place(bot, edit, png, keyboard, caption_html, banner_name):
+    if edit is not None and await edit_photo_in_place(bot, edit, png, keyboard, caption_html, banner_name,
+                                                      note=note):
         return
     try:
         if await send_rich_screen(bot, chat_id, banner_name, caption_html, keyboard, image=png):
@@ -7244,6 +7401,7 @@ async def send_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
+@reuse_screens
 async def deposit_shortcut(update: Update, context: ContextTypes.DEFAULT_TYPE, token: str, network: str):
     """/deposit <token> <network>: send the deposit address screen straight away."""
     user_id = update.effective_user.id
@@ -7580,6 +7738,7 @@ async def deleteall_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
 
 
+@reuse_screens
 async def deposit_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     if not is_authorized(user_id):
@@ -8074,7 +8233,9 @@ async def _send_check_card(update: Update, old_msg, banner: str, caption: str, t
     bot = update.get_bot()
     chat_id = update.effective_chat.id
     markup = InlineKeyboardMarkup(keyboard)
-    if png and await edit_photo_in_place(bot, old_msg, png, markup, caption, banner):
+    q = getattr(update, "callback_query", None)
+    note = _edit_note(q.data) if q is not None else "Checked"
+    if png and await edit_photo_in_place(bot, old_msg, png, markup, caption, banner, note=note):
         return
     sent = await send_rich_screen(bot, chat_id, banner, caption, markup, image=png) if png else None
     if not sent and png and len(caption) <= 1024:
@@ -9651,6 +9812,7 @@ def quick_pair_rows(user_id: int, action: str, token: str = None) -> list:
     return [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
 
 
+@reuse_screens
 @withdraw_cards(1)
 async def quick_pair_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Jump straight to the deposit address / withdraw amount step for a saved pair."""
@@ -9671,6 +9833,7 @@ async def quick_pair_selected(update: Update, context: ContextTypes.DEFAULT_TYPE
     return await confirm_withdraw_selection(update, context)
 
 
+@reuse_screens
 async def show_deposit_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return
@@ -9709,6 +9872,7 @@ async def show_deposit_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return DEPOSIT_TOKEN
 
 
+@reuse_screens
 async def receive_deposit_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Receive and parse token from user's natural language input for deposit."""
     text = update.message.text.strip()
@@ -9779,6 +9943,7 @@ async def ask_deposit_network(update, context, chat_id: int, token: str):
     return DEPOSIT_NETWORK
 
 
+@reuse_screens
 async def receive_deposit_network(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Receive and parse network from user's natural language input for deposit."""
     text = update.message.text.strip()
@@ -9839,9 +10004,8 @@ async def ask_deposit_confirmation(update: Update, context: ContextTypes.DEFAULT
         ]
     ]
 
-    msg = await context.bot.send_photo(
-        chat_id=chat_id,
-        photo=open(get_banner_path("deposit"), "rb"),
+    msg = await send_screen(
+        context.bot, chat_id, "deposit",
         caption=(
             f"\U0001F4E5 *Confirm Deposit*\n\n"
             f"{token_info.get('icon', '')} *Token:* {token_info.get('name', token)} ({token})\n"
@@ -9856,6 +10020,7 @@ async def ask_deposit_confirmation(update: Update, context: ContextTypes.DEFAULT
     return DEPOSIT_CONFIRM_SELECTION
 
 
+@reuse_screens
 async def confirm_deposit_selection(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """User confirmed their token/network selection, show deposit address."""
     query = update.callback_query
@@ -9964,6 +10129,7 @@ async def confirm_deposit_selection(update: Update, context: ContextTypes.DEFAUL
     return ConversationHandler.END
 
 
+@reuse_screens
 async def show_deposit_address(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
@@ -10079,6 +10245,7 @@ async def show_deposit_address(
         )
 
 
+@reuse_screens
 async def show_token_deposit_networks(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
@@ -10114,6 +10281,7 @@ async def show_token_deposit_networks(
     )
 
 
+@reuse_screens
 async def show_token_deposit_address(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
@@ -10224,6 +10392,7 @@ async def show_token_deposit_address(
         )
 
 
+@reuse_screens
 async def show_combo_deposit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return
@@ -10749,7 +10918,7 @@ async def check_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("Back", callback_data="menu_balance")]
         ])
         await send_image_screen(context.bot, query.message.chat_id, "balance", caption, keyboard, png,
-                                edit=query.message)
+                                edit=query.message, note=_edit_note(query.data))
     else:
         wallet = db.get_wallet(user_id, network)
         info = NETWORKS[network]
@@ -10775,7 +10944,7 @@ async def check_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("Back", callback_data="menu_balance")]
         ])
         await send_image_screen(context.bot, query.message.chat_id, "balance", caption, keyboard, png,
-                                edit=query.message)
+                                edit=query.message, note=_edit_note(query.data))
 
 
 @withdraw_cards(1)
