@@ -45,7 +45,39 @@ from telegram.ext import (
     MessageHandler,
     TypeHandler,
     filters,
+    BaseUpdateProcessor,
 )
+
+
+class PerUserUpdateProcessor(BaseUpdateProcessor):
+    """Run different users' updates in parallel; keep one user's updates in arrival order."""
+
+    def __init__(self, max_concurrent_updates: int = 256):
+        super().__init__(max_concurrent_updates)
+        self._locks = {}
+
+    async def do_process_update(self, update, coroutine) -> None:
+        user = getattr(update, "effective_user", None)
+        chat = getattr(update, "effective_chat", None)
+        key = user.id if user else (chat.id if chat else None)
+        if key is None:
+            await coroutine
+            return
+        entry = self._locks.setdefault(key, [asyncio.Lock(), 0])
+        entry[1] += 1
+        try:
+            async with entry[0]:
+                await coroutine
+        finally:
+            entry[1] -= 1
+            if entry[1] == 0 and self._locks.get(key) is entry:
+                del self._locks[key]
+
+    async def initialize(self) -> None:
+        pass
+
+    async def shutdown(self) -> None:
+        pass
 
 
 class InlineKeyboardMarkup(InlineKeyboardMarkup):
@@ -2888,6 +2920,10 @@ class WalletDatabase:
 
     def init_db(self):
         conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.Error as e:
+            logger.warning(f"WAL mode unavailable: {e}")
         cursor = conn.cursor()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS wallets (
@@ -4654,20 +4690,20 @@ class TransactionChecker:
 
     @staticmethod
     async def get_evm_tx(network: str, tx_hash: str) -> dict:
-        w3 = get_web3_with_retry(network)
+        w3 = await asyncio.to_thread(get_web3_with_retry, network)
         if not w3:
             return {"error": "RPC unavailable"}
 
         tx_hash = tx_hash if tx_hash.startswith("0x") else "0x" + tx_hash
         try:
-            tx = w3.eth.get_transaction(tx_hash)
+            tx = await asyncio.to_thread(w3.eth.get_transaction, tx_hash)
         except Exception:
             return {"error": "not_found"}
         if not tx:
             return {"error": "not_found"}
 
         try:
-            receipt = w3.eth.get_transaction_receipt(tx_hash)
+            receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, tx_hash)
         except Exception:
             receipt = None
 
@@ -5403,6 +5439,12 @@ class TransactionChecker:
 class WithdrawalHandler:
     @staticmethod
     async def check_gas_balance(network: str, address: str, token_address: str = None) -> dict:
+        return await asyncio.to_thread(
+            WithdrawalHandler._check_gas_balance_sync, network, address, token_address
+        )
+
+    @staticmethod
+    def _check_gas_balance_sync(network: str, address: str, token_address: str = None) -> dict:
         network_info = NETWORKS[network]
         w3 = get_web3_with_retry(network)
         try:
@@ -5425,6 +5467,18 @@ class WithdrawalHandler:
 
     @staticmethod
     async def withdraw_evm(
+        network: str,
+        private_key: str,
+        to_address: str,
+        amount: str,
+        token_address: str = None
+    ) -> dict:
+        return await asyncio.to_thread(
+            WithdrawalHandler._withdraw_evm_sync, network, private_key, to_address, amount, token_address
+        )
+
+    @staticmethod
+    def _withdraw_evm_sync(
         network: str,
         private_key: str,
         to_address: str,
@@ -5509,9 +5563,7 @@ class WithdrawalHandler:
                 }
 
             signed_tx = w3.eth.account.sign_transaction(tx, private_key)
-            tx_hash = await asyncio.to_thread(
-                evm_send_raw, network, signed_tx.raw_transaction, signed_tx.hash
-            )
+            tx_hash = evm_send_raw(network, signed_tx.raw_transaction, signed_tx.hash)
             tx_hash = tx_hash[2:] if tx_hash.startswith("0x") else tx_hash
             return {
                 "success": True,
@@ -12293,8 +12345,8 @@ async def execute_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
                 try:
                     if info["type"] == "evm":
-                        w3 = get_web3_with_retry(network)
-                        receipt = w3.eth.get_transaction_receipt(display_hash)
+                        w3 = await asyncio.to_thread(get_web3_with_retry, network)
+                        receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, display_hash)
                         if receipt:
                             confirmed = receipt.status == 1
                             if not confirmed:
@@ -15508,6 +15560,7 @@ def main():
         Application.builder()
         .token(BOT_TOKEN)
         .defaults(Defaults(protect_content=PROTECT_CONTENT))
+        .concurrent_updates(PerUserUpdateProcessor(int(os.getenv("MAX_CONCURRENT_UPDATES", "256") or 256)))
         .post_init(start_transaction_monitor)
         .post_shutdown(stop_background_tasks)
         .build()
