@@ -487,7 +487,7 @@ async function send() {
         <input class="big-amt" id="samt" inputmode="decimal" placeholder="0" value="${esc(S.amountInput || "")}" oninput="sendHint()">
         <div class="hint" id="shint">${esc(a.balance)} ${esc(a.symbol)} available</div>
         <div class="row2" style="justify-content:center;margin-top:12px">
-          <button class="pill" onclick="S.amountInput='max';S.usd=false;send()">Max</button>
+          <button class="pill" id="smax" onclick="sendMax()">Max</button>
           ${usdOk ? `<button class="pill ${S.usd ? "on" : ""}" onclick="S.usd=!S.usd;S.amountInput='';send()">${S.usd ? "Enter in " + esc(a.symbol) : "Enter in USD"}</button>` : ""}</div></div>
       ${a.memo ? `<div class="label">Memo / comment (exchanges need it)</div><input class="field" id="smemo" placeholder="Optional" value="${esc(S.memo || "")}">` : ""}
       <div class="label">To</div><div class="kvbox"><div class="kv"><span>Address</span><span>${esc(S.address)}</span></div></div>
@@ -526,6 +526,14 @@ function sendHint() {
   else if (S.usd && p && Number(v)) h.textContent = "≈ " + (Number(v) / p).toPrecision(6).replace(/\.?0+$/, "") + " " + a.symbol;
   else if (!S.usd && p && Number(v)) h.textContent = "≈ $" + (Number(v) * p).toFixed(2);
   else h.textContent = a.balance + " " + a.symbol + " available";
+}
+async function sendMax() {
+  const memo = document.getElementById("smemo"); S.memo = memo ? memo.value.trim() : "";
+  const btn = document.getElementById("smax"); btn.disabled = true; btn.textContent = "…";
+  try {
+    const r = await post("/api/send/review", {...sendBody(), amount: "max"});
+    S.usd = false; S.amountInput = r.amount; send();
+  } catch (e) { btn.disabled = false; btn.textContent = "Max"; document.getElementById("serr").textContent = e.message; }
 }
 function sendAddr() {
   const v = document.getElementById("saddr").value.trim();

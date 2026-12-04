@@ -7428,6 +7428,7 @@ def forget_holdings(wallets, network: str = None):
     """Mark cached holdings stale (kept only as a fallback) after funds move."""
     for w in wallets or []:
         key = (w.get("network"), w.get("address"))
+        forget_wallet_balance(w.get("address"))
         if (network is None or key[0] == network) and key in _HOLDINGS_CACHE:
             _HOLDINGS_CACHE[key] = (0, _HOLDINGS_CACHE[key][1])
 
@@ -8150,20 +8151,54 @@ async def deposit_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return DEPOSIT_TOKEN
 
 
-async def get_withdrawable_balance(user_id: int, network: str, token: str = None) -> Decimal:
+_WD_BALANCE = {}
+_WD_BALANCE_INFLIGHT = {}
+WD_BALANCE_TTL = 20
+
+
+def forget_wallet_balance(address: str = None):
+    """Drop cached withdraw balances (all, or one address) after funds move."""
+    for key in list(_WD_BALANCE):
+        if address is None or key[1] == address:
+            _WD_BALANCE.pop(key, None)
+
+
+async def _live_wallet_balance(network: str, address: str, token, is_token: bool):
+    key = (network, address, token if is_token else None)
+    hit = _WD_BALANCE.get(key)
+    if hit and time.time() - hit[0] < WD_BALANCE_TTL:
+        return hit[1]
+    task = _WD_BALANCE_INFLIGHT.get(key)
+    if task is None:
+        async def lookup():
+            if is_token:
+                return await BalanceChecker.get_token_balance(token, network, address)
+            return await BalanceChecker.get_balance(network, address)
+        task = asyncio.ensure_future(lookup())
+        _WD_BALANCE_INFLIGHT[key] = task
+        task.add_done_callback(lambda _t: _WD_BALANCE_INFLIGHT.pop(key, None))
+    info = await asyncio.shield(task)
+    if info.get("error"):
+        return None
+    value = Decimal(str(info.get("balance") or "0"))
+    _WD_BALANCE[key] = (time.time(), value)
+    return value
+
+
+async def get_withdrawable_balance(user_id: int, network: str, token: str = None,
+                                   fresh: bool = False) -> Decimal:
     """On-chain balance of the user's wallet on ``network`` (falls back to the ledger)."""
     token_net = TOKENS.get(token, {}).get("networks", {}).get(network, {}) if token else {}
     is_token = bool(token) and not token_net.get("native")
     ledger_asset = get_ledger_asset(network, token if is_token else None)
     wallet = db.get_wallet(user_id, network)
     if wallet:
+        if fresh:
+            forget_wallet_balance(wallet["address"])
         try:
-            if is_token:
-                info = await BalanceChecker.get_token_balance(token, network, wallet["address"])
-            else:
-                info = await BalanceChecker.get_balance(network, wallet["address"])
-            if not info.get("error"):
-                return Decimal(str(info.get("balance") or "0"))
+            value = await _live_wallet_balance(network, wallet["address"], token, is_token)
+            if value is not None:
+                return value
         except Exception as e:
             logger.warning(f"Live balance lookup failed for {network} {token or 'native'}: {e}")
     return db.get_internal_balance(user_id, ledger_asset)
@@ -11704,11 +11739,23 @@ NATIVE_FEE_RESERVE = {
 }
 
 
+_GAS_PRICE = {}
+
+
+async def cached_gas_price(network: str) -> int:
+    hit = _GAS_PRICE.get(network)
+    if hit and time.time() - hit[0] < 15:
+        return hit[1]
+    price = await asyncio.to_thread(evm_call, network, lambda w3: w3.eth.gas_price)
+    _GAS_PRICE[network] = (time.time(), price)
+    return price
+
+
 async def native_fee_reserve(network: str):
     """Native coin to keep aside for the network fee (None if the gas price can't be read)."""
     if NETWORKS[network]["type"] == "evm":
         try:
-            gas_price = await asyncio.to_thread(evm_call, network, lambda w3: w3.eth.gas_price)
+            gas_price = await cached_gas_price(network)
             return Decimal(gas_price * 21000) * Decimal("1.5") / Decimal(10 ** 18)
         except Exception:
             return None
@@ -11720,7 +11767,7 @@ async def estimate_withdraw_fee(network: str, is_token: bool):
     kind = NETWORKS.get(network, {}).get("type")
     if kind == "evm":
         try:
-            gas_price = await asyncio.to_thread(evm_call, network, lambda w3: w3.eth.gas_price)
+            gas_price = await cached_gas_price(network)
         except Exception:
             return None
         fee = Decimal(gas_price * (65000 if is_token else 21000)) / Decimal(10 ** 18)
@@ -12084,18 +12131,18 @@ async def _send_withdraw_review(context, chat_id: int, user_id: int, token_addre
     else:
         symbol, icon = info["symbol"], info["icon"]
     value_line = ""
-    price = await live_usd_price(symbol)
+    is_native = not token or TOKENS.get(token, {}).get("networks", {}).get(network, {}).get("native", False)
+    price, fee, native_price = await asyncio.gather(
+        live_usd_price(symbol), estimate_withdraw_fee(network, not is_native), live_usd_price(info["symbol"])
+    )
     if price:
         value_line = f"\U0001F4B5 *Value:* `\u2248 ${Decimal(str(amount)) * price:,.2f}`\n"
     memo_line = ""
     if info["type"] == "ton":
         shown = (memo or "None").replace("`", "'")
         memo_line = f"\U0001F4AC *Memo:* `{shown}`\n"
-    is_native = not token or TOKENS.get(token, {}).get("networks", {}).get(network, {}).get("native", False)
-    fee = await estimate_withdraw_fee(network, not is_native)
     fee_lines = ""
     if fee is not None:
-        native_price = await live_usd_price(info["symbol"])
         fee_value = f" (\u2248 ${fee * native_price:,.2f})" if native_price else ""
         fee_lines += f"\u26fd *Network fee:* `\u2248 {_fmt_amount(fee)} {info['symbol']}{fee_value}`\n"
     fee_lines += f"\U0001F4E5 *You receive:* `{amount} {symbol}`\n"
@@ -12415,7 +12462,7 @@ async def execute_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 ledger_asset = get_ledger_asset(network)
             withdraw_amount = Decimal(amount)
             db.debit_balance(user_id, ledger_asset, withdraw_amount, "withdraw", network, display_hash)
-            remaining_balance = await get_withdrawable_balance(user_id, network, token)
+            remaining_balance = await get_withdrawable_balance(user_id, network, token, fresh=True)
 
             keyboard = [
                 [ikb("View on Explorer", ui_name="explorer", url=explorer_url)],
@@ -14887,16 +14934,107 @@ async def retire_phrase_messages(bot, user_id: int):
         await scrub(pinned.message_id)
 
 
-async def _app_notify(user_id: int, text: str, url: str = ""):
+async def _app_notify(user_id: int, text: str, url: str = "", markup=None):
     bot = MINI_APP.get("bot")
     if bot is None:
-        return
-    markup = InlineKeyboardMarkup([[InlineKeyboardButton("View on Explorer", url=url)]]) if url else None
+        return None
+    if markup is None and url:
+        markup = InlineKeyboardMarkup([[ikb("View on Explorer", ui_name="explorer", url=url)]])
     try:
-        await bot.send_message(user_id, text, parse_mode="HTML", reply_markup=markup,
-                               disable_web_page_preview=True)
+        return await bot.send_message(user_id, text, parse_mode="HTML", reply_markup=markup,
+                                      disable_web_page_preview=True)
     except Exception as e:
         logger.info(f"App notice to {user_id} failed: {e}")
+        return None
+
+
+_APP_WATCHERS = set()
+
+
+def _app_buttons(url: str = "", url_label: str = "View on Explorer", network: str = None):
+    rows = []
+    if url:
+        rows.append([ikb(url_label, ui_name="explorer", url=url)])
+    row = []
+    if network:
+        row.append(ikb("Balance", ui_name="chart", callback_data=f"balance_{network}"))
+    if MINI_APP_URL.startswith("https://"):
+        row.append(InlineKeyboardButton("Open Vex App", web_app=WebAppInfo(url=MINI_APP_URL)))
+    if row:
+        rows.append(row)
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+def app_send_notice(review: dict, tx: str, status: str = "submitted") -> str:
+    """Chat receipt for a send made in the Mini App."""
+    sym = review["symbol"]
+    head = {
+        "submitted": h_html("withdraw", "Withdrawal Sent"),
+        "confirmed": h_html("success", "Withdrawal Confirmed"),
+        "failed": h_html("error", "Withdrawal Failed"),
+    }[status]
+    value = f"  <i>≈ ${esc(review['value_usd'])}</i>" if review.get("value_usd") else ""
+    lines = [
+        head, "",
+        f"{tok(sym)} <b>−{esc(review['amount'])} {esc(sym)}</b>{value}",
+        f"{net_icon(review['network'])} <b>Network:</b> {esc(review['network_name'])}",
+        f"{ui('address')} <b>To:</b> <code>{esc(review['address'])}</code>",
+    ]
+    if review.get("memo"):
+        lines.append(f"{ui('note')} <b>Memo:</b> <code>{esc(review['memo'])}</code>")
+    if review.get("fee"):
+        fee_usd = f" (≈ ${esc(review['fee_usd'])})" if review.get("fee_usd") else ""
+        lines.append(f"{ui('coin')} <b>Fee:</b> ≈ {esc(review['fee'])} {esc(review['fee_symbol'])}{fee_usd}")
+    if tx:
+        lines.append(f"{ui('link')} <b>Tx:</b> <code>{esc(tx)}</code>")
+    lines.append("")
+    lines.append({
+        "submitted": f"{ui('time')} <i>Waiting for network confirmation…</i>",
+        "confirmed": f"{ui('check')} <i>Confirmed on-chain · {esc(ist_clock())}</i>",
+        "failed": f"{ui('warning')} <i>The network rejected this transaction · {esc(ist_clock())}</i>",
+    }[status])
+    lines.append(f"{ui('gem')} <i>Sent from the Vex app</i>")
+    return "\n".join(lines)
+
+
+async def _watch_app_send(msg, review: dict, tx: str, markup):
+    """Edit the receipt to Confirmed / Failed once an EVM transaction lands."""
+    network = review["network"]
+    tx_hex = tx if tx.startswith("0x") else "0x" + tx
+    for _ in range(45):
+        await asyncio.sleep(2)
+        try:
+            w3 = await asyncio.to_thread(get_web3_with_retry, network)
+            receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, tx_hex)
+        except Exception:
+            continue
+        if receipt:
+            status = "confirmed" if receipt.get("status") == 1 else "failed"
+            try:
+                await msg.edit_text(app_send_notice(review, tx, status), parse_mode="HTML",
+                                    reply_markup=markup, disable_web_page_preview=True)
+            except Exception as e:
+                logger.info(f"App receipt edit failed: {e}")
+            return
+
+
+def app_swap_notice(amount: str, src, dst, dest: str, provider: str, swap_id: str) -> str:
+    """Chat receipt for a swap started in the Mini App."""
+    a, b = _mini_asset(src[0]), _mini_asset(dst[0])
+    lines = [
+        h_html("convert", "Swap Submitted"), "",
+        f"{tok(a)} <b>{esc(amount)} {esc(a)}</b>  →  {tok(b)} <b>{esc(b)}</b>",
+        f"{ui('withdraw')} <b>From:</b> {esc(swap_network_name(src[1]))}",
+        f"{ui('deposit')} <b>To:</b> {esc(swap_network_name(dst[1]))}",
+    ]
+    if dest:
+        lines.append(f"{ui('address')} <b>Receive at:</b> <code>{esc(dest)}</code>")
+    lines.append(f"{ui('explorer')} <b>Via:</b> {esc(SWAP_PROVIDERS.get(provider, provider))}")
+    if swap_id:
+        lines.append(f"{ui('note')} <b>Order:</b> <code>{esc(swap_id)}</code>")
+    lines += ["", f"{ui('time')} <i>Processing · usually a few minutes · {esc(ist_clock())}</i>",
+              f"{ui('gem')} <i>Sent from the Vex app</i>"]
+    return "\n".join(lines)
 
 
 def withdraw_address_error(network: str, address: str):
@@ -14970,10 +15108,14 @@ async def app_send_review(user_id: int, body: dict) -> dict:
     meta = TOKENS.get(token, {}).get("networks", {}).get(network, {}) if token else {}
     is_native = not token or meta.get("native", False)
     symbol = _token_symbol(token, network)
-    balance = await get_withdrawable_balance(user_id, network, None if is_native else token)
-    spendable = balance
-    if is_native:
-        spendable = await resolve_withdraw_keyword_amount(user_id, network, token, "max") or Decimal("0")
+    balance, max_native, fee, native_price, price = await asyncio.gather(
+        get_withdrawable_balance(user_id, network, None if is_native else token),
+        resolve_withdraw_keyword_amount(user_id, network, token, "max") if is_native else asyncio.sleep(0),
+        estimate_withdraw_fee(network, not is_native),
+        live_usd_price(info["symbol"]),
+        live_usd_price(symbol),
+    )
+    spendable = (max_native or Decimal("0")) if is_native else balance
     raw = str(body.get("amount") or "").strip().lower()
     if raw in ("max", "all"):
         amount = spendable
@@ -14993,9 +15135,6 @@ async def app_send_review(user_id: int, body: dict) -> dict:
         memo = None
     elif memo and len(memo.encode("utf-8")) > TON_MEMO_MAX_BYTES:
         return {"error": "Memo is too long."}
-    fee = await estimate_withdraw_fee(network, not is_native)
-    native_price = await live_usd_price(info["symbol"])
-    price = await live_usd_price(symbol)
     return {
         "network": network, "network_name": info["name"], "token": token,
         "symbol": _mini_asset(symbol), "amount": _fmt_amount(amount), "address": address,
@@ -15038,12 +15177,13 @@ async def app_send_confirm(user_id: int, body: dict) -> dict:
                            None, "completed")
         ledger_asset = review["token"] or get_ledger_asset(network)
         db.debit_balance(user_id, ledger_asset, Decimal(review["amount"]), "withdraw", network, tx)
-        await _app_notify(
-            user_id,
-            f"\U0001F4E4 <b>Sent from the Vex app</b>\n\n<b>{esc(review['amount'])} {esc(review['symbol'])}</b> "
-            f"[{esc(review['network_name'])}]\nTo <code>{esc(format_address(review['address']))}</code>",
-            url
-        )
+        forget_wallet_balance(wallet["address"])
+        markup = _app_buttons(url, network=network)
+        msg = await _app_notify(user_id, app_send_notice(review, tx), url, markup)
+        if msg is not None and tx and NETWORKS[network]["type"] == "evm":
+            task = asyncio.create_task(_watch_app_send(msg, review, tx, markup))
+            _APP_WATCHERS.add(task)
+            task.add_done_callback(_APP_WATCHERS.discard)
         return {**review, "tx_hash": tx, "url": url, "status": "submitted"}
 
 
@@ -15207,11 +15347,10 @@ async def app_swap_confirm(user_id: int, body: dict) -> dict:
             tx, _ = _tx_from_result(result, src[1])
             db.save_swap(swap_id, user_id, src[0], src[1], dst[0], dst[1], amount_s, deposit, tx)
             url = f"https://sideshift.ai/orders/{swap_id}"
+        forget_wallet_balance(source["address"])
         await _app_notify(
-            user_id,
-            f"\U0001F501 <b>Swap from the Vex app</b>\n\n<b>{esc(amount_s)} {esc(_mini_asset(src[0]))}</b> \u2192 "
-            f"<b>{esc(_mini_asset(dst[0]))}</b> on {esc(swap_network_name(dst[1]))}",
-            url if s["provider"] == "lifi" else ""
+            user_id, app_swap_notice(amount_s, src, dst, dest, s["provider"], swap_id), url,
+            _app_buttons(url, "Track Swap", network=src[1])
         )
         return {"status": "submitted", "id": swap_id, "url": url, "amount": amount_s,
                 "from": _pair_json(*src), "to": _pair_json(*dst), "dest": dest}
