@@ -45,11 +45,15 @@ from telegram.ext import (
     MessageHandler,
     TypeHandler,
     filters,
-    BaseUpdateProcessor,
 )
 
+try:
+    from telegram.ext import BaseUpdateProcessor
+except ImportError:  # python-telegram-bot < 20.4
+    BaseUpdateProcessor = None
 
-class PerUserUpdateProcessor(BaseUpdateProcessor):
+
+class PerUserUpdateProcessor(BaseUpdateProcessor or object):
     """Run different users' updates in parallel; keep one user's updates in arrival order."""
 
     def __init__(self, max_concurrent_updates: int = 256):
@@ -15560,7 +15564,10 @@ def main():
         Application.builder()
         .token(BOT_TOKEN)
         .defaults(Defaults(protect_content=PROTECT_CONTENT))
-        .concurrent_updates(PerUserUpdateProcessor(int(os.getenv("MAX_CONCURRENT_UPDATES", "256") or 256)))
+        .concurrent_updates(
+            PerUserUpdateProcessor(int(os.getenv("MAX_CONCURRENT_UPDATES", "256") or 256))
+            if BaseUpdateProcessor else True
+        )
         .post_init(start_transaction_monitor)
         .post_shutdown(stop_background_tasks)
         .build()
