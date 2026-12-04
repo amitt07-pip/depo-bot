@@ -30,7 +30,7 @@ except ImportError:
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, MessageEntity,
-    CopyTextButton, Message, Chat
+    CopyTextButton, Message, Chat, MenuButtonWebApp, WebAppInfo
 )
 from telegram.warnings import PTBUserWarning
 warnings.filterwarnings("ignore", message=r".*per_message=False", category=PTBUserWarning)
@@ -14172,6 +14172,170 @@ async def background_sync_balances():
         await asyncio.sleep(300)  # 5 minutes between syncs to reduce RPC calls
 
 
+
+# ---------------------------------------------------------------- Mini App (view-only)
+MINI_APP_URL = os.getenv("MINI_APP_URL", "").strip()
+MINI_APP_HOST = os.getenv("MINI_APP_HOST", "127.0.0.1")
+MINI_APP_PORT = int(os.getenv("MINI_APP_PORT", "8080") or 8080)
+MINI_APP = {"runner": None}
+_MINI_BAL_CACHE = {}
+_MINI_QR_CACHE = {}
+
+
+def _utc_to_ist(ts) -> str:
+    try:
+        dt = datetime.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return str(ts or "")
+    return (dt + timedelta(hours=5, minutes=30)).strftime("%d %b %Y, %I:%M %p IST")
+
+
+def _mini_asset(asset) -> str:
+    return "GRAM" if str(asset or "").upper() in ("TON", "TONCOIN") else str(asset or "")
+
+
+def _mini_net(net) -> dict:
+    info = NETWORKS.get(net or "", {})
+    return {"network": net or "", "network_name": info.get("name", net or ""),
+            "network_symbol": info.get("symbol", net or "")}
+
+
+def _mini_history(user_id: int, limit: int = 60) -> dict:
+    items = []
+    conn = sqlite3.connect(db.db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT asset, tx_type, amount, network, tx_hash, status, created_at FROM ledger "
+            "WHERE user_id = ? AND tx_type != 'sync' ORDER BY id DESC LIMIT ?", (user_id, limit)
+        )
+        for asset, kind, amount, net, tx_hash, status, ts in cur.fetchall():
+            url = tx_explorer_url(net, tx_hash) if net in NETWORKS and tx_hash else ""
+            items.append({"kind": kind or "", "asset": _mini_asset(asset), "amount": str(amount),
+                          **_mini_net(net), "url": url, "status": status or "completed",
+                          "time": _utc_to_ist(ts), "ts": str(ts or "")})
+        try:
+            cur.execute(
+                "SELECT shift_id, from_asset, from_network, to_asset, amount, status, created_at "
+                "FROM swaps WHERE user_id = ? ORDER BY created_at DESC LIMIT ?", (user_id, limit)
+            )
+            for sid, fa, fn, ta, amount, status, ts in cur.fetchall():
+                items.append({"kind": "swap", "asset": f"{_mini_asset(fa)} \u2192 {_mini_asset(ta)}",
+                              "amount": f"{amount} {_mini_asset(fa)}", **_mini_net(fn),
+                              "url": f"https://sideshift.ai/orders/{sid}" if sid else "",
+                              "status": status or "pending", "time": _utc_to_ist(ts), "ts": str(ts or "")})
+        except sqlite3.Error:
+            pass
+    finally:
+        conn.close()
+    items.sort(key=lambda i: i["ts"], reverse=True)
+    return {"items": items[:limit]}
+
+
+class MiniAppAPI:
+    """Read-only data for the Mini App, always scoped to the signed-in Telegram user."""
+
+    @staticmethod
+    def allowed(user_id: int) -> bool:
+        return is_authorized(user_id)
+
+    @staticmethod
+    async def balances(user_id: int) -> dict:
+        hit = _MINI_BAL_CACHE.get(user_id)
+        if hit and time.time() - hit[0] < 20:
+            return hit[1]
+        wallets = [w for w in (db.get_all_wallets(user_id) or []) if w.get("network") in NETWORKS]
+        results = await asyncio.gather(
+            *(wallet_holdings(w["network"], w["address"]) for w in wallets), return_exceptions=True
+        )
+        rows = []
+        for w, res in zip(wallets, results):
+            if isinstance(res, Exception):
+                continue
+            for sym, amount, value in res:
+                if amount and amount > 0:
+                    rows.append((w["network"], sym, Decimal(str(amount)), value))
+        need = sorted({sym for _, sym, _, value in rows if value is None})
+        prices = await PriceFetcher.get_prices(need) if need else {}
+        holdings, total = [], Decimal(0)
+        for net, sym, amount, value in rows:
+            value = Decimal(str(value)) if value is not None else amount * Decimal(str(prices.get(sym, 0) or 0))
+            total += value
+            info = _mini_net(net)
+            holdings.append({"symbol": _mini_asset(sym), **info, "amount": dec_str(amount),
+                             "usd": f"{value:.2f}",
+                             "native": _mini_asset(sym) == _mini_asset(info["network_symbol"])})
+        holdings.sort(key=lambda h: Decimal(h["usd"]), reverse=True)
+        data = {"total_usd": f"{total:.2f}", "wallets": len(wallets),
+                "holdings": holdings, "updated": ist_clock()}
+        _MINI_BAL_CACHE[user_id] = (time.time(), data)
+        return data
+
+    @staticmethod
+    async def deposit(user_id: int) -> dict:
+        out = []
+        order = list(NETWORKS)
+        for w in db.get_all_wallets(user_id) or []:
+            net = w.get("network")
+            info = NETWORKS.get(net)
+            if not info:
+                continue
+            assets = [info["symbol"]] + [TOKENS[k]["symbol"] for k in contract_tokens(net) if k in TOKENS]
+            qr = _MINI_QR_CACHE.get(w["address"])
+            if qr is None:
+                buf = await asyncio.to_thread(generate_qr_code, w["address"], 8, False)
+                qr = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode() if buf else ""
+                _MINI_QR_CACHE[w["address"]] = qr
+            out.append({"network": net, "network_name": info["name"], "symbol": info["symbol"],
+                        "address": w["address"], "assets": list(dict.fromkeys(assets)), "qr": qr,
+                        "note": "No memo or comment needed for this address" if net == "TON" else ""})
+        out.sort(key=lambda d: order.index(d["network"]))
+        return {"wallets": out}
+
+    @staticmethod
+    async def history(user_id: int) -> dict:
+        return await asyncio.to_thread(_mini_history, user_id)
+
+
+async def start_mini_app(application):
+    if not (MINI_APP_URL or os.getenv("MINI_APP_PORT")):
+        return
+    try:
+        import miniapp
+        MINI_APP["runner"] = await miniapp.start(BOT_TOKEN, MiniAppAPI, MINI_APP_HOST, MINI_APP_PORT)
+        logger.info(f"Mini App server listening on {MINI_APP_HOST}:{MINI_APP_PORT}")
+    except Exception as e:
+        logger.error(f"Mini App server failed to start: {e}")
+        return
+    if MINI_APP_URL.startswith("https://"):
+        try:
+            await application.bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp("Open App", WebAppInfo(url=MINI_APP_URL))
+            )
+        except Exception as e:
+            logger.warning(f"Could not set the Mini App menu button: {e}")
+
+
+async def app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user or not is_authorized(user.id, user.username):
+        return
+    if not MINI_APP_URL.startswith("https://"):
+        text = ("Mini App isn't set up. Set MINI_APP_URL=https://... in the bot's environment."
+                if user.id == ALLOWED_USER_ID else "The Vex app isn't available yet.")
+        await update.message.reply_text(text)
+        return
+    if update.effective_chat.type != "private":
+        await update.message.reply_text("Open me in a private chat to use the Vex app.")
+        return
+    await update.message.reply_text(
+        "Your balances, deposit addresses and history in one place.",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("Open Vex App", web_app=WebAppInfo(url=MINI_APP_URL))]]
+        )
+    )
+
+
 BACKGROUND_TASKS = set()
 
 
@@ -14180,6 +14344,7 @@ async def start_transaction_monitor(application):
     logger.info("Transaction monitor background task created")
     BACKGROUND_TASKS.add(asyncio.create_task(background_sync_balances()))
     logger.info("Background balance sync task created")
+    await start_mini_app(application)
 
 
 async def stop_background_tasks(application):
@@ -14188,6 +14353,9 @@ async def stop_background_tasks(application):
         task.cancel()
     await asyncio.gather(*BACKGROUND_TASKS, return_exceptions=True)
     BACKGROUND_TASKS.clear()
+    if MINI_APP["runner"] is not None:
+        await MINI_APP["runner"].cleanup()
+        MINI_APP["runner"] = None
     await asyncio.sleep(0.25)
 
 
@@ -14226,6 +14394,7 @@ def main():
     )
 
     application.add_handler(TypeHandler(Update, track_update_user), group=-1)
+    application.add_handler(CommandHandler("app", app_command))
 
     deposit_handler = ConversationHandler(
         entry_points=[
