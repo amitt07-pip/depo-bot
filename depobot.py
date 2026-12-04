@@ -1654,6 +1654,40 @@ QR_STRIP_COLOR = (23, 33, 43)  # Telegram dark theme background
 QR_RICH_BOX_SIZE = int(os.getenv("QR_RICH_BOX_SIZE", "7"))  # px per QR square in rich messages
 
 
+_QR_LOGO = {}
+
+
+def _qr_logo(size: int):
+    """Vex 'V' tile cut from the brand picture, rounded, at `size` px (cached)."""
+    if size not in _QR_LOGO:
+        from PIL import Image, ImageDraw
+        src = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand",
+                                      "profile.png")).convert("RGB")
+        w = src.width
+        tile = src.crop((int(w * 0.25), int(w * 0.25), int(w * 0.75), int(w * 0.75))).resize(
+            (size, size), Image.LANCZOS)
+        mask = Image.new("L", (size * 4, size * 4), 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, size * 4 - 1, size * 4 - 1], radius=size, fill=255)
+        _QR_LOGO[size] = (tile, mask.resize((size, size), Image.LANCZOS))
+    return _QR_LOGO[size]
+
+
+def _stamp_qr_logo(img, box_size: int):
+    """Vex logo on a white pad in the QR centre, sized to stay well inside H-level correction."""
+    try:
+        from PIL import ImageDraw
+        modules = img.width // box_size
+        side = max(3, int(modules * 0.2)) * box_size
+        pad = box_size
+        x, y = (img.width - side) // 2, (img.height - side) // 2
+        ImageDraw.Draw(img).rounded_rectangle([x - pad, y - pad, x + side + pad - 1, y + side + pad - 1],
+                                              radius=pad * 2, fill="white")
+        tile, mask = _qr_logo(side)
+        img.paste(tile, (x, y), mask)
+    except Exception as e:
+        logger.debug(f"QR logo skipped: {e}")
+
+
 def generate_qr_code(data: str, box_size: int = 10, strip: bool = True) -> io.BytesIO:
     """Generate a QR code image for the given data and return as BytesIO."""
     if not QR_AVAILABLE:
@@ -1661,13 +1695,15 @@ def generate_qr_code(data: str, box_size: int = 10, strip: bool = True) -> io.By
     try:
         qr = qrcode.QRCode(
             version=1,
-            error_correction=qrcode.constants.ERROR_CORRECT_L,
+            # High correction (~30% recoverable) leaves room for the centre logo.
+            error_correction=qrcode.constants.ERROR_CORRECT_H,
             box_size=box_size,
             border=1,  # thinnest edge that still scans on Telegram's dark theme
         )
         qr.add_data(data)
         qr.make(fit=True)
         img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+        _stamp_qr_logo(img, box_size)
         if strip:
             # Photo messages are stretched to the bubble width: centre the QR on a
             # wide dark strip so it renders small.
