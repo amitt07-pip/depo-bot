@@ -63,7 +63,10 @@ box-shadow:0 20px 50px rgba(0,0,0,.35);position:relative;overflow:hidden}
 .addr{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;word-break:break-all;background:rgba(0,0,0,.25);border-radius:12px;padding:12px;margin:8px 0 12px}
 .assets{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:10px 0}
 .assets span{font-size:12px;padding:4px 8px;border-radius:8px;background:rgba(139,92,246,.15);color:#d7ccff}
-.warn{font-size:12px;color:#fbbf24;margin-top:6px}.ok{font-size:12px;color:var(--good);margin-top:6px}
+.warn{font-size:12px;color:#fbbf24;margin-top:12px}
+.search{width:100%;margin-bottom:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:14px;outline:none}
+.search:focus{border-color:rgba(139,92,246,.6)}
+.section a{text-transform:none;letter-spacing:0}.ok{font-size:12px;color:var(--good);margin-top:6px}
 .empty{text-align:center;color:var(--muted);padding:40px 10px;font-size:14px}
 .tabs{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,1fr);gap:6px;
 padding:6px;border-radius:20px;background:rgba(14,17,36,.85);backdrop-filter:blur(14px);border:1px solid var(--line);z-index:5}
@@ -182,26 +185,65 @@ async function balances(force) {
   } catch (e) { fail(e); }
 }
 
+const TOKEN_ORDER = ["USDT", "USDC", "BTC", "ETH", "BNB", "SOL", "TRX", "GRAM", "LTC", "MATIC", "POL"];
+let depTok = null, depQuery = "";
+function depBack() { haptic(); if (depNet) depNet = null; else depTok = null; deposit(); }
+function syncBack() {
+  if (!tg || !tg.BackButton) return;
+  if (tab === "deposit" && (depTok || depNet)) { tg.BackButton.show(); } else { tg.BackButton.hide(); }
+}
+if (tg && tg.BackButton) tg.BackButton.onClick(() => { if (document.getElementById("sheet").classList.contains("on")) closeSheet(); else if (tab === "deposit") depBack(); });
+function tokenIndex(wallets) {
+  const map = {};
+  wallets.forEach(w => w.assets.forEach(a => { (map[a] = map[a] || []).push(w); }));
+  const rank = t => { const k = TOKEN_ORDER.indexOf(t); return k < 0 ? 99 : k; };
+  return Object.keys(map).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map(t => ({symbol: t, wallets: map[t]}));
+}
+const chev = '<span style="color:var(--muted);font-size:20px">›</span>';
 async function deposit() {
-  if (!cache["/api/deposit"]) view.innerHTML = skeleton(3);
+  if (!cache["/api/deposit"]) view.innerHTML = skeleton(4);
   try {
     const d = await api("/api/deposit");
     if (tab !== "deposit") return;
+    syncBack();
     if (!d.wallets.length) { view.innerHTML = '<div class="empty">No wallets yet. Open the bot and tap New Wallet.</div>'; return; }
-    const w = d.wallets.find(x => x.network === depNet) || d.wallets[0];
-    depNet = w.network;
-    setTimeout(() => { const on = document.querySelector(".net.on"); on && on.scrollIntoView({inline: "center", block: "nearest"}); }, 0);
-    const nets = d.wallets.map(x => `<button class="net ${x.network === w.network ? "on" : ""}" onclick="haptic();depNet='${esc(x.network)}';deposit()">
-      <img src="/logo/${esc(x.symbol)}.png" onerror="this.remove()">${esc(x.network_name)}</button>`).join("");
+    const tokens = tokenIndex(d.wallets);
+    const t = tokens.find(x => x.symbol === depTok);
+    if (!t) {
+      depTok = depNet = null; syncBack();
+      const q = depQuery.trim().toUpperCase();
+      const rows = tokens.filter(x => !q || x.symbol.includes(q)).map(x => `
+        <button class="item" onclick="haptic();depTok='${esc(x.symbol)}';depNet=${x.wallets.length === 1 ? `'${esc(x.wallets[0].network)}'` : "null"};deposit()">
+          ${logo(x.symbol)}<div class="grow"><div class="name">${esc(x.symbol)}</div>
+          <div class="sub">${x.wallets.length === 1 ? esc(x.wallets[0].network_name) : x.wallets.length + " networks"}</div></div>${chev}</button>`).join("");
+      const keep = document.activeElement && document.activeElement.id === "tsearch";
+      view.innerHTML = `<div class="section"><span>Choose token</span></div>
+        <input id="tsearch" class="search" placeholder="Search token" value="${esc(depQuery)}" oninput="depQuery=this.value;deposit()">
+        <div class="list">${rows || '<div class="empty">No token found.</div>'}</div>`;
+      if (keep) { const el = document.getElementById("tsearch"); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      return;
+    }
+    const w = t.wallets.find(x => x.network === depNet);
+    if (!w) {
+      depNet = null; syncBack();
+      const rows = t.wallets.map(x => `
+        <button class="item" onclick="haptic();depNet='${esc(x.network)}';deposit()">
+          ${logo(x.symbol)}<div class="grow"><div class="name">${esc(x.network_name)}</div>
+          <div class="sub">${esc(x.address.slice(0, 6))}…${esc(x.address.slice(-4))}</div></div>${chev}</button>`).join("");
+      view.innerHTML = `<div class="section"><a href="#" onclick="depBack();return false">‹ Tokens</a><span>${esc(t.symbol)} · choose network</span></div>
+        <div class="list">${rows}</div>`;
+      return;
+    }
+    const back = t.wallets.length > 1 ? "‹ Networks" : "‹ Tokens";
     view.innerHTML = `
-      <div class="section"><span>Network</span></div><div class="nets">${nets}</div>
-      <div class="card"><div style="display:flex;justify-content:center">${logo(w.symbol)}</div><div style="font-weight:800;font-size:18px;margin-top:8px">${esc(w.network_name)}</div>
+      <div class="section"><a href="#" onclick="depBack();return false">${back}</a><span>Receive ${esc(t.symbol)}</span></div>
+      <div class="card"><div style="display:flex;justify-content:center">${logo(t.symbol, t.symbol === w.symbol ? null : w.symbol)}</div>
+        <div style="font-weight:800;font-size:18px;margin-top:8px">${esc(t.symbol)} <span class="tag">${esc(w.network_name)}</span></div>
         <div class="qr"><img src="${w.qr}" alt="QR code"></div>
         <div class="addr" id="addr">${esc(w.address)}</div>
         <button class="btn" style="width:100%" onclick="copyText(document.getElementById('addr').textContent, 'Address copied')">Copy Address</button>
-        <div class="assets">${w.assets.map(a => `<span>${esc(a)}</span>`).join("")}</div>
-        ${w.note ? `<div class="ok">${esc(w.note)}</div>` : ""}
-        <div class="warn">Only send ${esc(w.assets.join(", "))} on ${esc(w.network_name)} to this address.</div></div>`;
+        <div class="warn">Send only ${esc(t.symbol)} on ${esc(w.network_name)}</div>
+        ${w.note ? `<div class="ok">${esc(w.note)}</div>` : ""}</div>`;
   } catch (e) { fail(e); }
 }
 function copyText(t, msg) {
@@ -252,7 +294,8 @@ function closeSheet() { document.getElementById("shade").classList.remove("on");
 function openLink(u) { haptic(); if (!u) return; tg ? tg.openLink(u) : window.open(u); }
 
 function go(t) {
-  tab = t; haptic(); closeSheet();
+  if (t === "deposit" && tab !== "deposit") { depTok = depNet = null; depQuery = ""; }
+  tab = t; haptic(); closeSheet(); if (t !== "deposit") syncBack();
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   ({balances, deposit, history})[t]();
 }
