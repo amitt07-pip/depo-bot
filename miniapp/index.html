@@ -12,36 +12,46 @@
 body{font-family:Inter,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);min-height:100vh;
 background:radial-gradient(1200px 500px at 10% -10%,rgba(139,92,246,.28),transparent 60%),
 radial-gradient(900px 500px at 110% 10%,rgba(45,212,191,.18),transparent 60%),linear-gradient(180deg,var(--bg2),var(--bg));
-background-attachment:fixed;padding:16px 16px calc(84px + env(safe-area-inset-bottom))}
-.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+background-attachment:fixed;padding:16px 16px calc(92px + env(safe-area-inset-bottom));overscroll-behavior-y:contain}
+button{font:inherit;cursor:pointer}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:8px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.3px;font-size:18px}
 .brand i{width:30px;height:30px;border-radius:10px;background:var(--grad);display:grid;place-items:center;font-style:normal;font-size:16px;box-shadow:0 6px 20px rgba(139,92,246,.45)}
+.chips{display:flex;gap:6px}
 .chip{font-size:12px;color:var(--muted);padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel)}
+button.chip{color:var(--text);font-weight:700}
+.ptr{height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;transition:height .2s}
+.ptr.on{height:34px}
 .hero{border-radius:22px;padding:20px;background:linear-gradient(135deg,rgba(139,92,246,.35),rgba(45,212,191,.18));border:1px solid rgba(255,255,255,.12);
 box-shadow:0 20px 50px rgba(0,0,0,.35);position:relative;overflow:hidden}
 .hero:after{content:"";position:absolute;right:-60px;top:-60px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.18),transparent 70%)}
 .hero small{color:#cfd3f0;font-size:13px}
-.hero h1{font-size:36px;font-weight:800;margin:6px 0 10px;letter-spacing:-.5px}
+.hero h1{font-size:36px;font-weight:800;margin:6px 0 4px;letter-spacing:-.5px}
+.hero .chg{font-size:13px;font-weight:700;margin-bottom:12px}
 .hero .row{display:flex;gap:8px;flex-wrap:wrap}
 .hero .row span{font-size:12px;background:rgba(0,0,0,.25);padding:5px 10px;border-radius:999px;color:#e5e7ff}
+.acts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+.act{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:16px;padding:12px 0 10px;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;font-weight:700}
+.act b{width:38px;height:38px;border-radius:12px;background:var(--grad);display:grid;place-items:center;font-size:18px;box-shadow:0 6px 16px rgba(139,92,246,.35)}
 .section{margin:22px 4px 10px;display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.8px}
+.section a{color:var(--teal);text-decoration:none}
 .list{display:flex;flex-direction:column;gap:8px}
-.item{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;background:var(--panel);border:1px solid var(--line)}
+.item{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;background:var(--panel);border:1px solid var(--line);width:100%;text-align:left;color:inherit}
 .logo{position:relative;width:40px;height:40px;flex:none}
 .logo img.main,.logo .ph{width:40px;height:40px;border-radius:50%;object-fit:cover;background:#1c2140}
-.logo .ph{display:grid;place-items:center;font-weight:800;font-size:14px;background:var(--grad)}
+.logo .ph{display:grid;place-items:center;font-weight:800;font-size:15px;background:var(--grad)}
+.logo .ph.in{background:linear-gradient(135deg,#059669,#34d399)}.logo .ph.out{background:linear-gradient(135deg,#be123c,#f87171)}
 .logo img.badge{position:absolute;right:-3px;bottom:-3px;width:17px;height:17px;border-radius:50%;border:2px solid #12152b;background:#12152b}
 .grow{flex:1;min-width:0}
 .name{font-weight:700;font-size:15px;display:flex;align-items:center;gap:6px}
-.tag{font-size:10px;font-weight:700;color:var(--teal);background:rgba(45,212,191,.12);padding:2px 6px;border-radius:6px;letter-spacing:.3px}
+.tag{font-size:10px;font-weight:700;color:var(--teal);background:rgba(45,212,191,.12);padding:2px 6px;border-radius:6px;letter-spacing:.3px;white-space:nowrap}
 .sub{color:var(--muted);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .right{text-align:right}
 .amt{font-weight:700;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:14px}
-.usd{color:var(--muted);font-size:12px;margin-top:2px}
+.val{color:var(--muted);font-size:12px;margin-top:2px}
 .pos{color:var(--good)}.neg{color:var(--bad)}
-.btn{border:0;border-radius:14px;padding:12px 14px;font-weight:700;font-size:14px;color:#fff;background:var(--grad);cursor:pointer}
+.btn{border:0;border-radius:14px;padding:12px 14px;font-weight:700;font-size:14px;color:#fff;background:var(--grad)}
 .btn.ghost{background:var(--panel);border:1px solid var(--line);color:var(--text)}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
 .nets{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
 .nets::-webkit-scrollbar{display:none}
 .net{flex:none;display:flex;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-weight:600;font-size:13px}
@@ -56,39 +66,64 @@ box-shadow:0 20px 50px rgba(0,0,0,.35);position:relative;overflow:hidden}
 .warn{font-size:12px;color:#fbbf24;margin-top:6px}.ok{font-size:12px;color:var(--good);margin-top:6px}
 .empty{text-align:center;color:var(--muted);padding:40px 10px;font-size:14px}
 .tabs{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,1fr);gap:6px;
-padding:6px;border-radius:20px;background:rgba(14,17,36,.85);backdrop-filter:blur(14px);border:1px solid var(--line)}
+padding:6px;border-radius:20px;background:rgba(14,17,36,.85);backdrop-filter:blur(14px);border:1px solid var(--line);z-index:5}
 .tab{border:0;background:transparent;color:var(--muted);padding:10px 0;border-radius:14px;font-weight:700;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:3px}
 .tab b{font-size:18px}.tab.on{background:rgba(139,92,246,.22);color:#fff}
 .skel{height:64px;border-radius:16px;background:linear-gradient(90deg,var(--panel),rgba(255,255,255,.09),var(--panel));background-size:200% 100%;animation:sh 1.2s infinite}
 @keyframes sh{to{background-position:-200% 0}}
-.toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:#1f2547;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;transition:.25s;pointer-events:none}
+.toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:#1f2547;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;z-index:20}
 .toast.show{opacity:1}
-a{color:inherit;text-decoration:none}
+.shade{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:.2s;z-index:10}
+.shade.on{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:#14172e;border-top-left-radius:24px;border-top-right-radius:24px;border:1px solid var(--line);
+padding:10px 18px calc(22px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .25s ease;z-index:11}
+.sheet.on{transform:none}
+.grab{width:40px;height:5px;border-radius:3px;background:rgba(255,255,255,.2);margin:0 auto 14px}
+.sheet h2{font-size:28px;font-weight:800;text-align:center;margin:4px 0}
+.sheet .st{text-align:center;color:var(--muted);font-size:13px;margin-bottom:14px}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--line);font-size:13px}
+.kv span:first-child{color:var(--muted)}.kv span:last-child{text-align:right;word-break:break-all;font-weight:600}
+.sheet .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
 </style>
 </head>
 <body>
-<div class="top"><div class="brand"><i>V</i>Vex Wallet</div><div class="chip" id="who">…</div></div>
+<div class="top"><div class="brand"><i>V</i>Vex Wallet</div>
+  <div class="chips"><button class="chip" id="cur" onclick="nextCurrency()">USD</button><div class="chip" id="who">…</div></div></div>
+<div class="ptr" id="ptr">Release to refresh</div>
 <main id="view"></main>
 <nav class="tabs">
   <button class="tab on" data-tab="balances"><b>◎</b>Balances</button>
-  <button class="tab" data-tab="deposit"><b>↓</b>Deposit</button>
+  <button class="tab" data-tab="deposit"><b>↓</b>Receive</button>
   <button class="tab" data-tab="history"><b>≡</b>History</button>
 </nav>
+<div class="shade" id="shade" onclick="closeSheet()"></div>
+<div class="sheet" id="sheet"></div>
 <div class="toast" id="toast"></div>
 <script>
 const tg = window.Telegram && Telegram.WebApp;
-if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor("#130f2a"); tg.setBackgroundColor("#0a0d1a"); } catch (e) {} }
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor("#130f2a"); tg.setBackgroundColor("#0a0d1a"); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {} }
 const initData = tg ? tg.initData : "";
 const user = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
 document.getElementById("who").textContent = user ? (user.username ? "@" + user.username : user.first_name) : "Guest";
 const view = document.getElementById("view");
+const CURRENCIES = ["USD", "INR", "EUR"];
 const cache = {};
-let tab = "balances", depNet = null;
+let tab = "balances", depNet = null, cur = {code: "USD", symbol: "$"}, historyItems = [];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const usd = v => "$" + Number(v || 0).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
-const price = v => { v = Number(v || 0); return v && v < 0.01 ? "$" + v.toPrecision(3) : usd(v); };
+const money = v => cur.symbol + Number(v || 0).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const price = v => { v = Number(v || 0); return v && v < 0.01 ? cur.symbol + v.toPrecision(3) : money(v); };
+const pct = c => (c >= 0 ? "+" : "") + Number(c).toFixed(2) + "%";
 function toast(t) { const el = document.getElementById("toast"); el.textContent = t; el.classList.add("show"); setTimeout(() => el.classList.remove("show"), 1600); }
 function haptic(k) { try { tg && tg.HapticFeedback.impactOccurred(k || "light"); } catch (e) {} }
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (!isFinite(s)) return "";
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  if (s < 172800) return "yesterday";
+  return Math.floor(s / 86400) + " days ago";
+}
 function logo(sym, netSym) {
   const s = esc(sym), letter = esc(String(sym || "?").slice(0, 1));
   const badge = netSym && netSym !== sym ? `<img class="badge" src="/logo/${esc(netSym)}.png" onerror="this.remove()">` : "";
@@ -103,25 +138,47 @@ async function api(path, force) {
 }
 function skeleton(n) { return '<div class="list">' + '<div class="skel"></div>'.repeat(n) + "</div>"; }
 function fail(e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
-function inChat(cmd) { haptic(); if (tg) { tg.close(); } else toast("Use " + cmd + " in the bot"); }
+function inChat(cmd) { haptic(); toast("Use " + cmd + " in the chat"); setTimeout(() => tg ? tg.close() : 0, 700); }
+function setCurrency(d) { cur = {code: d.currency || "USD", symbol: d.symbol || "$"}; document.getElementById("cur").textContent = cur.code; }
+async function nextCurrency() {
+  haptic();
+  const code = CURRENCIES[(CURRENCIES.indexOf(cur.code) + 1) % CURRENCIES.length];
+  try {
+    const r = await fetch("/api/settings", {method: "POST", headers: {"X-Init-Data": initData, "Content-Type": "application/json"}, body: JSON.stringify({currency: code})});
+    if (!r.ok) throw new Error();
+    delete cache["/api/balances"]; toast("Showing " + code);
+    if (tab === "balances") balances(); else document.getElementById("cur").textContent = code;
+  } catch (e) { toast("Couldn't change currency"); }
+}
 
 async function balances(force) {
   if (!cache["/api/balances"] || force) view.innerHTML = skeleton(4);
   try {
     const d = await api(force ? "/api/balances?fresh=1" : "/api/balances", force);
-    cache["/api/balances"] = d;
+    cache["/api/balances"] = d; setCurrency(d);
     if (tab !== "balances") return;
-    const rows = d.holdings.map(h => `
-      <div class="item">${logo(h.symbol, h.native ? null : h.network_symbol)}
+    let before = 0;
+    d.holdings.forEach(h => { const v = Number(h.value); before += h.change_24h == null ? v : v / (1 + h.change_24h / 100); });
+    const diff = Number(d.total) - before, chg = before > 0 ? diff / before * 100 : 0;
+    const rows = d.holdings.map(h => {
+      const unit = Number(h.amount) ? h.value / h.amount : 0;
+      const c = h.change_24h == null ? "" : ` · <span class="${h.change_24h >= 0 ? "pos" : "neg"}">${pct(h.change_24h)}</span>`;
+      return `<div class="item">${logo(h.symbol, h.native ? null : h.network_symbol)}
         <div class="grow"><div class="name">${esc(h.symbol)} <span class="tag">${esc(h.network_name)}</span></div>
-        <div class="sub">${Number(h.amount) ? price(h.usd / h.amount) : ""} · on ${esc(h.network_name)}</div></div>
-        <div class="right"><div class="amt">${esc(h.amount)}</div><div class="usd">${usd(h.usd)}</div></div></div>`).join("");
+        <div class="sub">${price(unit)}${c}</div></div>
+        <div class="right"><div class="amt">${esc(h.amount)}</div><div class="val">${money(h.value)}</div></div></div>`;
+    }).join("");
     view.innerHTML = `
-      <div class="hero"><small>Total balance</small><h1>${usd(d.total_usd)}</h1>
+      <div class="hero"><small>Total balance</small><h1>${money(d.total)}</h1>
+        <div class="chg ${diff >= 0 ? "pos" : "neg"}">${diff >= 0 ? "+" : "−"}${money(Math.abs(diff))} (${pct(chg)}) · 24h</div>
         <div class="row"><span>${d.wallets} network${d.wallets === 1 ? "" : "s"}</span><span>${d.holdings.length} asset${d.holdings.length === 1 ? "" : "s"}</span><span>Updated ${esc(d.updated)}</span></div></div>
-      <div class="actions"><button class="btn" onclick="go('deposit')">Deposit</button><button class="btn ghost" onclick="inChat('/withdraw')">Withdraw / Swap in chat</button></div>
-      <div class="section"><span>Assets</span><a href="#" onclick="haptic();balances(true);return false" style="color:var(--teal)">Refresh</a></div>
-      <div class="list">${rows || `<div class="empty">${d.wallets ? "No funds yet. Deposit to see them here." : "No wallets yet. Open the bot and tap New Wallet."}</div>`}</div>`;
+      <div class="acts">
+        <button class="act" onclick="go('deposit')"><b>↓</b>Receive</button>
+        <button class="act" onclick="inChat('/withdraw')"><b>↑</b>Send</button>
+        <button class="act" onclick="inChat('/swap')"><b>⇄</b>Swap</button>
+        <button class="act" onclick="go('history')"><b>≡</b>History</button></div>
+      <div class="section"><span>Assets</span><a href="#" onclick="haptic();balances(true);return false">Refresh</a></div>
+      <div class="list">${rows || `<div class="empty">${d.wallets ? "No funds yet. Tap Receive to deposit." : "No wallets yet. Open the bot and tap New Wallet."}</div>`}</div>`;
   } catch (e) { fail(e); }
 }
 
@@ -133,7 +190,7 @@ async function deposit() {
     if (!d.wallets.length) { view.innerHTML = '<div class="empty">No wallets yet. Open the bot and tap New Wallet.</div>'; return; }
     const w = d.wallets.find(x => x.network === depNet) || d.wallets[0];
     depNet = w.network;
-    setTimeout(() => { const on = document.querySelector('.net.on'); on && on.scrollIntoView({inline: 'center', block: 'nearest'}); }, 0);
+    setTimeout(() => { const on = document.querySelector(".net.on"); on && on.scrollIntoView({inline: "center", block: "nearest"}); }, 0);
     const nets = d.wallets.map(x => `<button class="net ${x.network === w.network ? "on" : ""}" onclick="haptic();depNet='${esc(x.network)}';deposit()">
       <img src="/logo/${esc(x.symbol)}.png" onerror="this.remove()">${esc(x.network_name)}</button>`).join("");
     view.innerHTML = `
@@ -141,48 +198,75 @@ async function deposit() {
       <div class="card"><div style="display:flex;justify-content:center">${logo(w.symbol)}</div><div style="font-weight:800;font-size:18px;margin-top:8px">${esc(w.network_name)}</div>
         <div class="qr"><img src="${w.qr}" alt="QR code"></div>
         <div class="addr" id="addr">${esc(w.address)}</div>
-        <button class="btn" style="width:100%" onclick="copyAddr()">Copy Address</button>
+        <button class="btn" style="width:100%" onclick="copyText(document.getElementById('addr').textContent, 'Address copied')">Copy Address</button>
         <div class="assets">${w.assets.map(a => `<span>${esc(a)}</span>`).join("")}</div>
         ${w.note ? `<div class="ok">${esc(w.note)}</div>` : ""}
         <div class="warn">Only send ${esc(w.assets.join(", "))} on ${esc(w.network_name)} to this address.</div></div>`;
   } catch (e) { fail(e); }
 }
-function copyAddr() {
-  const t = document.getElementById("addr").textContent;
-  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast("Address copied"), () => {
-    const r = document.createRange(); r.selectNodeContents(document.getElementById("addr"));
-    const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand("copy"); toast("Address copied");
-  });
+function copyText(t, msg) {
+  const fallback = () => { const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); toast(msg); };
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg), fallback);
   haptic("medium");
 }
 
-const KIND = {deposit: ["↓", "Deposit"], withdraw: ["↑", "Withdraw"], swap: ["⇄", "Swap"], convert: ["⇄", "Convert"], recover: ["↺", "Recovered"]};
+const KIND = {deposit: ["↓", "Deposit", "in"], withdraw: ["↑", "Withdraw", "out"], swap: ["⇄", "Swap", ""], convert: ["⇄", "Convert", ""], recover: ["↺", "Recovered", "in"]};
+function kindOf(i) { return KIND[i.kind] || ["•", i.kind.charAt(0).toUpperCase() + i.kind.slice(1), ""]; }
 async function history(force) {
   if (!cache["/api/history"] || force) view.innerHTML = skeleton(5);
   try {
     const d = await api("/api/history", force);
     if (tab !== "history") return;
-    const rows = d.items.map(i => {
-      const [icon, label] = KIND[i.kind] || ["•", i.kind.charAt(0).toUpperCase() + i.kind.slice(1)];
-      const n = parseFloat(i.amount), cls = i.kind === "swap" ? "" : (n < 0 ? "neg" : "pos");
-      const amt = i.kind === "swap" ? esc(i.amount) : (n > 0 ? "+" : "") + esc(i.amount);
-      const open = i.url ? ` onclick="haptic();${tg ? "Telegram.WebApp.openLink" : "window.open"}('${esc(i.url)}')" style="cursor:pointer"` : "";
-      return `<div class="item"${open}><div class="logo"><div class="ph">${icon}</div></div>
+    historyItems = d.items;
+    const rows = d.items.map((i, n) => {
+      const [icon, label, dir] = kindOf(i);
+      const v = parseFloat(i.amount), cls = i.kind === "swap" ? "" : (v < 0 ? "neg" : "pos");
+      const amt = i.kind === "swap" ? esc(i.amount) : (v > 0 ? "+" : "") + esc(i.amount);
+      return `<button class="item" onclick="openTx(${n})"><div class="logo"><div class="ph ${dir}">${icon}</div></div>
         <div class="grow"><div class="name">${label} <span class="tag">${esc(i.network_name || i.network)}</span></div>
-        <div class="sub">${esc(i.time)} · ${esc(i.status)}</div></div>
-        <div class="right"><div class="amt ${cls}">${amt}</div><div class="usd">${esc(i.asset)}</div></div></div>`;
+        <div class="sub">${esc(ago(i.iso) || i.time)} · ${esc(i.status)}</div></div>
+        <div class="right"><div class="amt ${cls}">${amt}</div><div class="val">${esc(i.asset)}</div></div></button>`;
     }).join("");
-    view.innerHTML = `<div class="section"><span>Recent activity</span><a href="#" onclick="haptic();history(true);return false" style="color:var(--teal)">Refresh</a></div>
+    view.innerHTML = `<div class="section"><span>Recent activity</span><a href="#" onclick="haptic();history(true);return false">Refresh</a></div>
       <div class="list">${rows || '<div class="empty">No transactions yet.</div>'}</div>`;
   } catch (e) { fail(e); }
 }
+function openTx(n) {
+  const i = historyItems[n]; if (!i) return;
+  haptic();
+  const [, label] = kindOf(i);
+  const v = parseFloat(i.amount);
+  const amt = i.kind === "swap" ? esc(i.amount) : (v > 0 ? "+" : "") + esc(i.amount) + " " + esc(i.asset);
+  const kv = (k, val) => val ? `<div class="kv"><span>${k}</span><span>${val}</span></div>` : "";
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div>
+    <h2 class="${i.kind === "swap" ? "" : (v < 0 ? "neg" : "pos")}">${amt}</h2>
+    <div class="st">${label} · ${esc(i.status)}</div>
+    ${kv("Type", label)}${kv("Asset", esc(i.asset))}${kv("Network", esc(i.network_name || i.network))}
+    ${kv("Time", esc(i.time))}${kv(i.kind === "swap" ? "Deposit tx" : "Tx hash", i.hash ? `<code>${esc(i.hash.slice(0, 10))}…${esc(i.hash.slice(-6))}</code>` : "")}
+    <div class="btns">
+      <button class="btn ghost" ${i.hash ? "" : "disabled"} onclick="copyText(historyItems[${n}].hash, 'Hash copied')">Copy hash</button>
+      <button class="btn" ${i.url ? "" : "disabled"} onclick="openLink(historyItems[${n}].url)">${i.kind === "swap" ? "Open order" : "Explorer"}</button></div>`;
+  document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
+}
+function closeSheet() { document.getElementById("shade").classList.remove("on"); document.getElementById("sheet").classList.remove("on"); }
+function openLink(u) { haptic(); if (!u) return; tg ? tg.openLink(u) : window.open(u); }
 
 function go(t) {
-  tab = t; haptic();
+  tab = t; haptic(); closeSheet();
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   ({balances, deposit, history})[t]();
 }
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => go(b.dataset.tab));
+
+let pullY = null;
+const ptr = document.getElementById("ptr");
+addEventListener("touchstart", e => { pullY = scrollY <= 0 ? e.touches[0].clientY : null; }, {passive: true});
+addEventListener("touchmove", e => { if (pullY !== null) ptr.classList.toggle("on", e.touches[0].clientY - pullY > 70); }, {passive: true});
+addEventListener("touchend", () => {
+  if (ptr.classList.contains("on")) { ptr.classList.remove("on"); haptic("medium"); if (tab === "balances") balances(true); else if (tab === "history") history(true); else { delete cache["/api/deposit"]; deposit(); } }
+  pullY = null;
+});
+
 if (!initData) view.innerHTML = '<div class="empty">Open this app from the Vex bot in Telegram.</div>';
 else balances();
 </script>

@@ -78,12 +78,23 @@ def create_app(bot_token: str, api) -> web.Application:
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
         return resp
 
-    app = web.Application(middlewares=[security_headers])
+    async def settings(request):
+        user = user_of(request)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        currency = body.get("currency") if isinstance(body, dict) else None
+        data = await api.settings(user["id"], currency=currency if isinstance(currency, str) else None)
+        return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+    app = web.Application(middlewares=[security_headers], client_max_size=4096)
     app.router.add_get("/", index)
     app.router.add_get("/logo/{sym}.png", logo)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))
+    app.router.add_post("/api/settings", settings)
     return app
 
 

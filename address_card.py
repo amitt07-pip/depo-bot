@@ -275,8 +275,12 @@ def render_address_card(symbol: str, network_name: str, address: str,
 
 
 
-def _usd(v) -> str:
-    return f"${v:,.2f}"
+_CUR_CODES = {"$": "USD", "\u20b9": "INR", "\u20ac": "EUR"}
+UP, DOWN = (52, 211, 153), (248, 113, 113)
+
+
+def _usd(v, cur: str = "$") -> str:
+    return f"{cur}{v:,.2f}"
 
 
 def _amount(v) -> str:
@@ -291,7 +295,8 @@ def _amount(v) -> str:
 
 
 def render_dashboard_card(name: str, total_usd, holdings, wallet_count: int,
-                          brand: str = None, updated: str = None, avatar: bytes = None) -> bytes:
+                          brand: str = None, updated: str = None, avatar: bytes = None,
+                          cur: str = "$", changes: dict = None) -> bytes:
     """holdings: list of (symbol, amount, usd_value), any order."""
     assets = sum(1 for h in holdings if float(h[2]) > 0 or float(h[1]) > 0)
     return render_portfolio_card(
@@ -299,6 +304,7 @@ def render_dashboard_card(name: str, total_usd, holdings, wallet_count: int,
         [f"{wallet_count} wallet{'s' if wallet_count != 1 else ''}",
          f"{assets} asset{'s' if assets != 1 else ''}"],
         brand=brand, updated=updated, avatar=avatar if avatar is not None else b"", initials=name,
+        cur=cur, changes=changes,
     )
 
 
@@ -332,8 +338,9 @@ def _draw_avatar(img, data: bytes, initials: str, x: int, y: int, size: int) -> 
 def render_portfolio_card(heading: str, total_usd, holdings, chips, brand: str = None,
                           updated: str = None, accent_symbol: str = None,
                           empty_hint: str = "Tap Deposit to get started",
-                          avatar: bytes = None, initials: str = "") -> bytes:
-    """Total USD value, chips, allocation bar and a holdings panel.
+                          avatar: bytes = None, initials: str = "", cur: str = "$",
+                          changes: dict = None) -> bytes:
+    """Total value (in `cur`), chips, allocation bar and a holdings panel with 24h changes.
     holdings: list of (symbol, amount, usd_value), any order."""
     accent = TOKEN_COLORS.get((accent_symbol or "").upper(), (38, 161, 123))
     img, d = _canvas(accent, glow_box=(-60, -40, 520, 460))
@@ -349,7 +356,7 @@ def render_portfolio_card(heading: str, total_usd, holdings, chips, brand: str =
         d = ImageDraw.Draw(img)
     d.text((hx, 96), heading, font=_fit(d, heading, "Inter.ttf", b"Medium", 540 - (hx - x0), 28, 18), fill=MUTED)
     _spaced(d, (x0, 158), "TOTAL BALANCE", _font("Inter.ttf", 20, b"SemiBold"), MUTED, 5)
-    total_s = _usd(total)
+    total_s = _usd(total, cur)
     d.text((x0 - 4, 184), total_s, font=_fit(d, total_s, "SpaceGrotesk.ttf", b"Bold", 540, 104, 44), fill=TEXT)
 
     chip_font = _font("Inter.ttf", 22, b"Medium")
@@ -411,16 +418,22 @@ def render_portfolio_card(heading: str, total_usd, holdings, chips, brand: str =
             tag = network_tag(net)
             _tag(d, px0 + 84 + d.textlength(sym, font=sym_font) + 10, y + 19, "" if tag == sym else tag,
                  TOKEN_COLORS.get(sym, _DEFAULT_COLOR))
-            d.text((px0 + 84, y + 34), _amount(amt), font=sub_font, fill=MUTED)
+            amt_s = _amount(amt)
+            d.text((px0 + 84, y + 34), amt_s, font=sub_font, fill=MUTED)
+            change = (changes or {}).get(sym)
+            if change is not None:
+                d.text((px0 + 84 + d.textlength(amt_s, font=sub_font) + 12, y + 34),
+                       f"{'+' if change >= 0 else ''}{change:.2f}%", font=sub_font,
+                       fill=UP if change >= 0 else DOWN)
         pct = (float(usd) / total * 100) if total > 0 else 0
-        d.text((px1 - 26, y + 4), _usd(float(usd)), font=usd_font, fill=TEXT, anchor="ra")
+        d.text((px1 - 26, y + 4), _usd(float(usd), cur), font=usd_font, fill=TEXT, anchor="ra")
         d.text((px1 - 26, y + 34), f"{pct:.1f}%", font=sub_font, fill=MUTED, anchor="ra")
         y += 84 if len(rows) < 4 else 72
 
     # Footer
     fy = 510
     d.ellipse([x0 + 2, fy - 6, x0 + 14, fy + 6], fill=accent)
-    foot = "Total value in USD" + (f"  \u00b7  Updated {updated}" if updated else "")
+    foot = f"Total value in {_CUR_CODES.get(cur, 'USD')}" + (f"  \u00b7  Updated {updated}" if updated else "")
     d.text((x0 + 26, fy), foot, font=_font("Inter.ttf", 21, b"Medium"), fill=SOFT, anchor="lm")
     if brand:
         d.text((W - 96, fy), brand, font=_font("Inter.ttf", 24, b"Bold"), fill=TEXT, anchor="rm")

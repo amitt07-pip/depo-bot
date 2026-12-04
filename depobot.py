@@ -1435,7 +1435,7 @@ async def withdraw_card_message(bot, chat_id, text, parse_mode, reply_markup, ta
         rows = [[InlineKeyboardButton("Cancel", callback_data="cancel_withdraw")]]
     unit_toggle = _amount_unit_toggle(text, parse_mode, spec, state.get("ud"))
     if unit_toggle:
-        rows.insert(0, [unit_toggle])
+        rows.insert(0, [unit_toggle, ikb("Max", callback_data="wd_amt_max", ui_name="money", style="success")])
     markup = InlineKeyboardMarkup(rows) if rows else None
     if target is None and state:
         target = _card_reuse_target(state, chat_id)
@@ -2681,6 +2681,7 @@ COINGECKO_IDS = {
 class PriceFetcher:
     # Cache for prices with timestamp
     _price_cache = {}
+    _change_cache = {}
     _cache_ttl = 300  # 5 minutes cache
     
     # Fallback prices (approximate, updated periodically)
@@ -2755,7 +2756,8 @@ class PriceFetcher:
                 async with aiohttp.ClientSession() as session:
                     async with session.get(
                         "https://api.coingecko.com/api/v3/simple/price",
-                        params={"ids": ids, "vs_currencies": "usd"}, timeout=aiohttp.ClientTimeout(total=6)
+                        params={"ids": ids, "vs_currencies": "usd", "include_24hr_change": "true"},
+                        timeout=aiohttp.ClientTimeout(total=6)
                     ) as resp:
                         if resp.status == 200:
                             data = await resp.json()
@@ -2763,12 +2765,21 @@ class PriceFetcher:
                 logger.warning(f"CoinGecko batch price error: {e}")
             for asset in missing:
                 price = data.get(COINGECKO_IDS[asset], {}).get("usd") or 0
+                change = data.get(COINGECKO_IDS[asset], {}).get("usd_24h_change")
+                if change is not None:
+                    PriceFetcher._change_cache[asset] = (float(change), now)
                 if price > 0:
                     prices[asset] = Decimal(str(price))
                     PriceFetcher._price_cache[asset] = (prices[asset], now)
                 else:
                     prices[asset] = PriceFetcher.FALLBACK_PRICES.get(asset, Decimal("0"))
         return prices
+
+    @staticmethod
+    def change_24h(asset: str):
+        """Last fetched 24h price change in percent (None for stablecoins or unknown)."""
+        cached = PriceFetcher._change_cache.get(asset)
+        return cached[0] if cached and time.time() - cached[1] < 3600 else None
 
     @staticmethod
     async def get_conversion_rate(from_asset: str, to_asset: str) -> Decimal:
@@ -2791,6 +2802,45 @@ class PriceFetcher:
         to_amount = amount * rate
         to_amount = to_amount.quantize(Decimal("0.000001"))
         return to_amount, str(rate)
+
+
+CURRENCIES = {"USD": "$", "INR": "\u20b9", "EUR": "\u20ac"}
+_FX_FALLBACK = {"USD": Decimal("1"), "INR": Decimal("84"), "EUR": Decimal("0.92")}
+_FX_CACHE = {}
+
+
+async def fx_rate(code: str) -> Decimal:
+    """How many units of `code` one US dollar buys (live via USDT, cached 30 min)."""
+    if code not in CURRENCIES or code == "USD":
+        return Decimal("1")
+    hit = _FX_CACHE.get(code)
+    if hit and time.time() - hit[1] < 1800:
+        return hit[0]
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                "https://api.coingecko.com/api/v3/simple/price",
+                params={"ids": "tether", "vs_currencies": "inr,eur"}, timeout=aiohttp.ClientTimeout(total=6)
+            ) as resp:
+                data = await resp.json() if resp.status == 200 else {}
+        for c in ("INR", "EUR"):
+            v = (data.get("tether") or {}).get(c.lower())
+            if v:
+                _FX_CACHE[c] = (Decimal(str(v)), time.time())
+    except Exception as e:
+        logger.warning(f"FX rate lookup failed: {e}")
+    hit = _FX_CACHE.get(code)
+    return hit[0] if hit else _FX_FALLBACK[code]
+
+
+async def user_money(user_id) -> tuple:
+    """(code, symbol, rate from USD) for the user's display currency."""
+    code = db.get_currency(user_id) if user_id else "USD"
+    return code, CURRENCIES[code], await fx_rate(code)
+
+
+def fmt_money(value, symbol: str = "$") -> str:
+    return f"{symbol}{Decimal(str(value)):,.2f}"
 
 
 class WalletDatabase:
@@ -2831,6 +2881,13 @@ class WalletDatabase:
         user_columns = [col[1] for col in cursor.fetchall()]
         if "notifications_enabled" not in user_columns:
             cursor.execute("ALTER TABLE user_settings ADD COLUMN notifications_enabled INTEGER NOT NULL DEFAULT 1")
+        if "currency" not in user_columns:
+            cursor.execute("ALTER TABLE user_settings ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'")
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS address_book (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, network TEXT NOT NULL, address TEXT NOT NULL, label TEXT NOT NULL, "
+            "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, network, address))"
+        )
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS transactions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3248,13 +3305,79 @@ class WalletDatabase:
     def set_user_notification_setting(self, user_id: int, enabled: bool):
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
+        cursor.execute("INSERT OR IGNORE INTO user_settings (user_id) VALUES (?)", (user_id,))
         cursor.execute(
-            "INSERT OR REPLACE INTO user_settings (user_id, current_interface, notifications_enabled) "
-            "VALUES (?, COALESCE((SELECT current_interface FROM user_settings WHERE user_id = ?), 1), ?)",
-            (user_id, user_id, 1 if enabled else 0)
+            "UPDATE user_settings SET notifications_enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+            (1 if enabled else 0, user_id)
         )
         conn.commit()
         conn.close()
+
+    def get_currency(self, user_id: int) -> str:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            row = conn.execute("SELECT currency FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+        finally:
+            conn.close()
+        return row[0] if row and row[0] in CURRENCIES else "USD"
+
+    def set_currency(self, user_id: int, code: str):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("INSERT OR IGNORE INTO user_settings (user_id) VALUES (?)", (user_id,))
+        conn.execute("UPDATE user_settings SET currency = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+                     (code, user_id))
+        conn.commit()
+        conn.close()
+
+    ADDRESS_BOOK_LIMIT = 20
+
+    def save_address(self, user_id: int, network: str, address: str, label: str) -> bool:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            exists = conn.execute("SELECT 1 FROM address_book WHERE user_id = ? AND network = ? AND address = ?",
+                                  (user_id, network, address)).fetchone()
+            count = conn.execute("SELECT COUNT(*) FROM address_book WHERE user_id = ?", (user_id,)).fetchone()[0]
+            if not exists and count >= self.ADDRESS_BOOK_LIMIT:
+                return False
+            conn.execute(
+                "INSERT INTO address_book (user_id, network, address, label) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(user_id, network, address) DO UPDATE SET label = excluded.label",
+                (user_id, network, address, label)
+            )
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+    def list_addresses(self, user_id: int) -> list:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            rows = conn.execute("SELECT id, network, address, label FROM address_book WHERE user_id = ? "
+                                "ORDER BY id DESC", (user_id,)).fetchall()
+        finally:
+            conn.close()
+        return [{"id": r[0], "network": r[1], "address": r[2], "label": r[3]} for r in rows]
+
+    def delete_address(self, user_id: int, entry_id: int) -> bool:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            cur = conn.execute("DELETE FROM address_book WHERE user_id = ? AND id = ?", (user_id, entry_id))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def recent_withdraw_addresses(self, user_id: int, network: str, limit: int = 3) -> list:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            rows = conn.execute(
+                "SELECT destination, MAX(rowid) AS last FROM transactions WHERE user_id = ? AND network = ? "
+                "AND tx_type = 'withdraw' AND destination IS NOT NULL AND destination != '' "
+                "GROUP BY destination ORDER BY last DESC LIMIT ?", (user_id, network, limit)
+            ).fetchall()
+        finally:
+            conn.close()
+        return [r[0] for r in rows]
 
     def log_transaction(
         self,
@@ -7152,7 +7275,7 @@ def forget_holdings(wallets, network: str = None):
             _HOLDINGS_CACHE[key] = (0, _HOLDINGS_CACHE[key][1])
 
 
-async def build_balance_screen(wallets: list, bot=None):
+async def build_balance_screen(wallets: list, bot=None, user_id: int = None):
     """Caption and portfolio image for one wallet or all wallets (live balances)."""
     per_wallet = await asyncio.gather(
         *(wallet_holdings(w["network"], w["address"]) for w in wallets), return_exceptions=True
@@ -7171,6 +7294,10 @@ async def build_balance_screen(wallets: list, bot=None):
         value = usd if priced else amt * prices.get(sym, Decimal("0"))
         holdings.append((sym, amt, value, net_name))
     total = sum((h[2] for h in holdings), Decimal("0"))
+    code, cur, rate = await user_money(user_id)
+    holdings = [(h[0], h[1], h[2] * rate, h[3]) for h in holdings]
+    total = total * rate
+    changes = {h[0]: PriceFetcher.change_24h(h[0]) for h in holdings}
     held = [h for h in holdings if h[1] > 0]
 
     single = len(wallets) == 1
@@ -7183,7 +7310,7 @@ async def build_balance_screen(wallets: list, bot=None):
         accent = info["symbol"]
         caption = (
             f"{h_html('balance', info['name'] + ' Balance')}\n\n"
-            f"{ui('cash')}  <b>Total</b>   <code>${total:,.2f}</code>\n"
+            f"{ui('cash')}  <b>Total</b>   <code>{fmt_money(total, cur)}</code>\n"
             f"{ui('address')}  <code>{esc(addr)}</code>"
         )
     else:
@@ -7193,11 +7320,11 @@ async def build_balance_screen(wallets: list, bot=None):
         accent = None
         caption = (
             f"{h_html('balance', 'Your Balances')}\n\n"
-            f"{ui('cash')}  <b>Total</b>   <code>${total:,.2f}</code>   "
+            f"{ui('cash')}  <b>Total</b>   <code>{fmt_money(total, cur)}</code>   "
             f"{ui('wallet')}  <b>Wallets</b>   <code>{len(wallets)}</code>"
         )
     lines = [f"{tok(sym)}  <b>{esc(sym)}</b> <i>{esc(net_name)}</i>  <code>{esc(f'{amt.normalize():f}')}</code>"
-             + (f"  \u2248 ${value:,.2f}" if value > 0 else "")
+             + (f"  \u2248 {fmt_money(value, cur)}" if value > 0 else "")
              for sym, amt, value, net_name in sorted(held, key=lambda h: h[2], reverse=True)]
     if lines:
         caption += "\n\n" + "\n".join(lines)
@@ -7209,7 +7336,7 @@ async def build_balance_screen(wallets: list, bot=None):
     try:
         png = await asyncio.to_thread(
             render_portfolio_card, heading, total, holdings, chips, brand,
-            ist_clock(), accent, "Deposit to see it here"
+            ist_clock(), accent, "Deposit to see it here", cur=cur, changes=changes
         )
     except Exception as e:
         logger.warning(f"Balance card render failed: {e}")
@@ -7295,10 +7422,14 @@ async def build_dashboard(user_id: int, name: str, bot=None):
     prices = await PriceFetcher.get_prices(list({k[0] for k in amounts})) if amounts else {}
     holdings = [(sym, amt, amt * prices.get(sym, Decimal("0")), net) for (sym, net), amt in amounts.items()]
     total = sum((h[2] for h in holdings), Decimal("0"))
+    code, cur, rate = await user_money(user_id)
+    holdings = [(h[0], h[1], h[2] * rate, h[3]) for h in holdings]
+    total = total * rate
+    changes = {h[0]: PriceFetcher.change_24h(h[0]) for h in holdings}
 
     caption = (
         f"{h_html('portfolio', 'Dashboard')}\n\n"
-        f"{ui('cash')}  <b>Total</b>   <code>${total:,.2f}</code>   "
+        f"{ui('cash')}  <b>Total</b>   <code>{fmt_money(total, cur)}</code>   "
         f"{ui('wallet')}  <b>Wallets</b>   <code>{len(wallets)}</code>"
     )
     brand = None
@@ -7310,7 +7441,7 @@ async def build_dashboard(user_id: int, name: str, bot=None):
     try:
         png = await asyncio.to_thread(
             render_dashboard_card, name, total, holdings, len(wallets), brand,
-            ist_clock(), avatar
+            ist_clock(), avatar, cur=cur, changes=changes
         )
     except Exception as e:
         logger.warning(f"Dashboard render failed: {e}")
@@ -9185,7 +9316,7 @@ async def refresh_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
     info = NETWORKS[network]
 
     try:
-        _, png = await build_balance_screen([wallet], context.bot)
+        _, png = await build_balance_screen([wallet], context.bot, user_id=_uid(update))
     except Exception as e:
         logger.warning(f"Wallet refresh card failed: {e}")
         png = None
@@ -10911,7 +11042,7 @@ async def do_check_balance_all(update, context, chat_id: int, user_id: int, edit
         return ConversationHandler.END
 
     await _chat_action(context.bot, chat_id)
-    caption, png = await build_balance_screen(wallets, context.bot)
+    caption, png = await build_balance_screen(wallets, context.bot, user_id=user_id)
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("Refresh", callback_data="balance_all"),
          InlineKeyboardButton("Check Another", callback_data="menu_balance")],
@@ -10942,7 +11073,7 @@ async def do_check_balance_network(update, context, chat_id: int, user_id: int, 
         return ConversationHandler.END
 
     await _chat_action(context.bot, chat_id)
-    caption, png = await build_balance_screen([wallet], context.bot)
+    caption, png = await build_balance_screen([wallet], context.bot, user_id=user_id)
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("Refresh", callback_data=f"balance_{network}"),
          InlineKeyboardButton("Withdraw", callback_data=f"withdraw_{network}")],
@@ -10971,7 +11102,7 @@ async def check_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        caption, png = await build_balance_screen(wallets, context.bot)
+        caption, png = await build_balance_screen(wallets, context.bot, user_id=_uid(update))
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("Refresh", callback_data="balance_all"),
              InlineKeyboardButton("Check Another", callback_data="menu_balance")],
@@ -10996,7 +11127,7 @@ async def check_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        caption, png = await build_balance_screen([wallet], context.bot)
+        caption, png = await build_balance_screen([wallet], context.bot, user_id=_uid(update))
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("Refresh", callback_data=f"balance_{network}"),
              InlineKeyboardButton("Withdraw", callback_data=f"withdraw_{network}")],
@@ -11421,6 +11552,23 @@ async def native_fee_reserve(network: str):
     return NATIVE_FEE_RESERVE.get(NETWORKS[network]["type"], Decimal("0"))
 
 
+async def estimate_withdraw_fee(network: str, is_token: bool):
+    """Approximate network fee in the native coin (None if the gas price can't be read)."""
+    kind = NETWORKS.get(network, {}).get("type")
+    if kind == "evm":
+        try:
+            gas_price = await asyncio.to_thread(evm_call, network, lambda w3: w3.eth.gas_price)
+        except Exception:
+            return None
+        fee = Decimal(gas_price * (65000 if is_token else 21000)) / Decimal(10 ** 18)
+        return fee.quantize(Decimal("0.00000001")) if fee >= Decimal("0.00000001") else fee
+    if kind == "tron" and is_token:
+        return Decimal("14")
+    if kind == "solana" and is_token:
+        return Decimal("0.00001")
+    return NATIVE_FEE_RESERVE.get(kind)
+
+
 async def resolve_withdraw_keyword_amount(user_id: int, network: str, token: str, keyword: str):
     """Turn ``all``/``half`` into an amount, keeping native coins' network fee aside."""
     if not network or network not in NETWORKS:
@@ -11460,6 +11608,24 @@ async def receive_withdraw_amount(
     except Exception:
         pass
 
+    return await _process_withdraw_amount(update, context, chat_id, amount)
+
+
+@withdraw_cards(2)
+async def withdraw_amount_max(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Max button on the amount page: everything spendable, keeping the network fee aside."""
+    if not await check_callback_auth(update):
+        return ConversationHandler.END
+    query = update.callback_query
+    if context.user_data.get("withdraw_network") not in NETWORKS:
+        await query.answer("Start the withdrawal again.", show_alert=True)
+        return ConversationHandler.END
+    await query.answer()
+    context.user_data.pop("withdraw_usd_mode", None)
+    return await _process_withdraw_amount(update, context, query.message.chat_id, "max")
+
+
+async def _process_withdraw_amount(update, context, chat_id: int, amount: str):
     # Delete the previous bot message if stored
     prev_msg_id = context.user_data.get("withdraw_msg_id")
     if prev_msg_id:
@@ -11587,7 +11753,8 @@ async def receive_withdraw_amount(
         f"\U0001F4B0 *Amount:* `{amount} {symbol}`\n\n"
         f"\U0001F4DD *Step 2/3:* Enter the destination address:\n\n"
         f"_Reply with the {info['name']} address_",
-        parse_mode="Markdown"
+        parse_mode="Markdown",
+        reply_markup=withdraw_address_choices(context, update.effective_user.id, network)
     )
     context.user_data["withdraw_msg_id"] = msg.message_id
 
@@ -11601,17 +11768,67 @@ async def receive_withdraw_address(
 ):
     address = update.message.text.strip()
     chat_id = update.message.chat_id  # Get chat_id before any deletions
+    try:
+        await update.message.delete()
+    except Exception:
+        pass
+    return await _process_withdraw_address(update, context, chat_id, address)
+
+
+@withdraw_cards(3)
+async def withdraw_address_pick(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """A saved or recent address button on the address page."""
+    if not await check_callback_auth(update):
+        return ConversationHandler.END
+    query = update.callback_query
+    choices = context.user_data.get("wd_addr_choices") or []
+    try:
+        address = choices[int(query.data.rsplit("_", 1)[1])]
+    except (ValueError, IndexError):
+        await query.answer("Reply with the address instead.", show_alert=True)
+        return WITHDRAW_ADDRESS
+    if context.user_data.get("withdraw_network") not in NETWORKS:
+        await query.answer("Start the withdrawal again.", show_alert=True)
+        return ConversationHandler.END
+    await query.answer()
+    return await _process_withdraw_address(update, context, query.message.chat_id, address)
+
+
+def _uid(update):
+    user = getattr(update, "effective_user", None)
+    return user.id if user else None
+
+
+def _book_matches(entry_network: str, network: str) -> bool:
+    return entry_network == network or (
+        entry_network == "EVM" and NETWORKS.get(network, {}).get("type") == "evm")
+
+
+def withdraw_address_choices(context, user_id: int, network: str):
+    """Buttons for saved (address book) and recently used addresses on this network."""
+    own = {w["address"].lower() for w in db.get_all_wallets(user_id) or []}
+    picks, seen = [], set()
+    for e in db.list_addresses(user_id):
+        if _book_matches(e["network"], network) and e["address"].lower() not in seen:
+            picks.append((f"\u2b50 {e['label']} \u00b7 {_short_addr(e['address'])}", e["address"]))
+            seen.add(e["address"].lower())
+    for addr in db.recent_withdraw_addresses(user_id, network):
+        if addr.lower() not in seen and addr.lower() not in own:
+            picks.append((f"Recent \u00b7 {_short_addr(addr)}", addr))
+            seen.add(addr.lower())
+    picks = picks[:5]
+    context.user_data["wd_addr_choices"] = [a for _, a in picks]
+    rows = [[InlineKeyboardButton(label, callback_data=f"wd_addr_{i}")] for i, (label, _) in enumerate(picks)]
+    rows.append([InlineKeyboardButton("Cancel", callback_data="cancel_withdraw")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _process_withdraw_address(update, context, chat_id: int, address: str):
     network = context.user_data.get("withdraw_network")
     amount = context.user_data.get("withdraw_amount")
     token = context.user_data.get("withdraw_token")
     token_address = context.user_data.get("withdraw_token_address")
     info = NETWORKS[network]
-
-    # Delete the user's input message
-    try:
-        await update.message.delete()
-    except Exception:
-        pass
 
     # Delete the previous bot message if stored
     prev_msg_id = context.user_data.get("withdraw_msg_id")
@@ -11711,6 +11928,16 @@ async def _send_withdraw_review(context, chat_id: int, user_id: int, token_addre
     if info["type"] == "ton":
         shown = (memo or "None").replace("`", "'")
         memo_line = f"\U0001F4AC *Memo:* `{shown}`\n"
+    is_native = not token or TOKENS.get(token, {}).get("networks", {}).get(network, {}).get("native", False)
+    fee = await estimate_withdraw_fee(network, not is_native)
+    fee_lines = ""
+    if fee is not None:
+        native_price = await live_usd_price(info["symbol"])
+        fee_value = f" (\u2248 ${fee * native_price:,.2f})" if native_price else ""
+        fee_lines += f"\u26fd *Network fee:* `\u2248 {_fmt_amount(fee)} {info['symbol']}{fee_value}`\n"
+    fee_lines += f"\U0001F4E5 *You receive:* `{amount} {symbol}`\n"
+    if fee is not None and is_native:
+        fee_lines += f"\U0001F4B3 *Total cost:* `\u2248 {_fmt_amount(Decimal(str(amount)) + fee)} {symbol}`\n"
     keyboard = [
         [InlineKeyboardButton("\u2705 Confirm Withdrawal", callback_data="exec_withdraw")],
         [InlineKeyboardButton("\u274c Cancel", callback_data="cancel_withdraw")]
@@ -11724,6 +11951,7 @@ async def _send_withdraw_review(context, chat_id: int, user_id: int, token_addre
         f"{icon} *Asset:* {symbol}\n"
         f"\U0001F4B0 *Amount:* `{amount} {symbol}`\n"
         f"{value_line}"
+        f"{fee_lines}"
         f"\U0001F4CD *To:*\n`{address}`\n"
         f"{memo_line}"
         f"{'='*30}\n\n"
@@ -14249,6 +14477,10 @@ def _utc_to_ist(ts) -> str:
     return (dt + timedelta(hours=5, minutes=30)).strftime("%d %b %Y, %I:%M %p IST")
 
 
+def _utc_iso(ts) -> str:
+    return str(ts)[:19].replace(" ", "T") + "Z" if ts else ""
+
+
 def _mini_asset(asset) -> str:
     return "GRAM" if str(asset or "").upper() in ("TON", "TONCOIN") else str(asset or "")
 
@@ -14272,7 +14504,7 @@ def _mini_history(user_id: int, limit: int = 60) -> dict:
             url = tx_explorer_url(net, tx_hash) if net in NETWORKS and tx_hash else ""
             items.append({"kind": kind or "", "asset": _mini_asset(asset), "amount": str(amount),
                           **_mini_net(net), "url": url, "status": status or "completed",
-                          "time": _utc_to_ist(ts), "ts": str(ts or "")})
+                          "time": _utc_to_ist(ts), "ts": str(ts or ""), "iso": _utc_iso(ts)})
         try:
             cur.execute(
                 "SELECT shift_id, from_asset, from_network, to_asset, amount, status, created_at "
@@ -14282,7 +14514,8 @@ def _mini_history(user_id: int, limit: int = 60) -> dict:
                 items.append({"kind": "swap", "asset": f"{_mini_asset(fa)} \u2192 {_mini_asset(ta)}",
                               "amount": f"{amount} {_mini_asset(fa)}", **_mini_net(fn),
                               "url": f"https://sideshift.ai/orders/{sid}" if sid else "",
-                              "status": status or "pending", "time": _utc_to_ist(ts), "ts": str(ts or "")})
+                              "status": status or "pending", "time": _utc_to_ist(ts), "ts": str(ts or ""),
+                              "iso": _utc_iso(ts)})
         except sqlite3.Error:
             pass
     finally:
@@ -14313,16 +14546,20 @@ class MiniAppAPI:
                     rows.append((w["network"], sym, Decimal(str(amount)), value))
         need = sorted({sym for _, sym, _, value in rows if value is None})
         prices = await PriceFetcher.get_prices(need) if need else {}
+        code, symbol, rate = await user_money(user_id)
         holdings, total = [], Decimal(0)
         for net, sym, amount, value in rows:
             value = Decimal(str(value)) if value is not None else amount * Decimal(str(prices.get(sym, 0) or 0))
+            value *= rate
             total += value
             info = _mini_net(net)
+            change = PriceFetcher.change_24h(sym)
             holdings.append({"symbol": _mini_asset(sym), **info, "amount": dec_str(amount),
-                             "usd": f"{value:.2f}",
+                             "value": f"{value:.2f}",
+                             "change_24h": round(change, 2) if change is not None else None,
                              "native": _mini_asset(sym) == _mini_asset(info["network_symbol"])})
-        holdings.sort(key=lambda h: Decimal(h["usd"]), reverse=True)
-        data = {"total_usd": f"{total:.2f}", "wallets": len(wallets),
+        holdings.sort(key=lambda h: Decimal(h["value"]), reverse=True)
+        data = {"total": f"{total:.2f}", "currency": code, "symbol": symbol, "wallets": len(wallets),
                 "holdings": holdings, "updated": ist_clock()}
         return data
 
@@ -14351,6 +14588,13 @@ class MiniAppAPI:
     async def history(user_id: int) -> dict:
         return await asyncio.to_thread(_mini_history, user_id)
 
+    @staticmethod
+    async def settings(user_id: int, currency: str = None) -> dict:
+        if currency in CURRENCIES:
+            db.set_currency(user_id, currency)
+        code = db.get_currency(user_id)
+        return {"currency": code, "symbol": CURRENCIES[code]}
+
 
 async def start_mini_app(application):
     if not (MINI_APP_URL or os.getenv("MINI_APP_PORT")):
@@ -14369,6 +14613,97 @@ async def start_mini_app(application):
             )
         except Exception as e:
             logger.warning(f"Could not set the Mini App menu button: {e}")
+
+
+def currency_keyboard(code: str):
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(("\u2713 " if c == code else "") + f"{sym} {c}", callback_data=f"cur_{c}")
+        for c, sym in CURRENCIES.items()
+    ]])
+
+
+def _currency_text(code: str) -> str:
+    return f"*Display Currency*\n\nBalances show in *{code}*. Pick a currency:"
+
+
+async def currency_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user or not is_authorized(user.id, user.username):
+        return
+    code = db.get_currency(user.id)
+    await update.message.reply_text(_currency_text(code), parse_mode="Markdown",
+                                    reply_markup=currency_keyboard(code))
+
+
+async def currency_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await check_callback_auth(update):
+        return
+    query = update.callback_query
+    code = query.data.split("_", 1)[1]
+    if code not in CURRENCIES:
+        await query.answer()
+        return
+    db.set_currency(query.from_user.id, code)
+    await query.answer(f"Balances will show in {code}")
+    try:
+        await query.edit_message_text(_currency_text(code), parse_mode="Markdown",
+                                      reply_markup=currency_keyboard(code))
+    except Exception:
+        pass
+
+
+def _addressbook_view(user_id: int):
+    entries = db.list_addresses(user_id)
+    lines = ["*Address Book*", ""]
+    if not entries:
+        lines.append("No saved addresses yet.")
+    for e in entries:
+        net = "EVM chains" if e["network"] == "EVM" else NETWORKS.get(e["network"], {}).get("name", e["network"])
+        lines.append(f"\u2b50 *{e['label']}* \u00b7 {net}\n`{e['address']}`")
+    lines += ["", "Add: `/addressbook add <address> <label>`",
+              "_Saved and recently used addresses show as buttons when you withdraw._"]
+    rows = [[InlineKeyboardButton(f"Delete {e['label']}", callback_data=f"ab_del_{e['id']}")] for e in entries]
+    return "\n".join(lines), (InlineKeyboardMarkup(rows) if rows else None)
+
+
+async def addressbook_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user or not is_authorized(user.id, user.username):
+        return
+    args = context.args or []
+    if args and args[0].lower() == "add":
+        if len(args) < 3:
+            await update.message.reply_text("Usage: `/addressbook add <address> <label>`", parse_mode="Markdown")
+            return
+        address = args[1].strip()
+        label = re.sub(r"[`*_\[\]]", "", " ".join(args[2:])).strip()[:24] or "Saved"
+        network = detect_network_from_address(address)
+        if isinstance(network, list):
+            network = "EVM"
+        if not network:
+            await update.message.reply_text("That address format isn't recognised.")
+            return
+        if not db.save_address(user.id, network, address, label):
+            await update.message.reply_text(
+                f"Your address book is full ({db.ADDRESS_BOOK_LIMIT}). Delete one first with /addressbook.")
+            return
+        await update.message.reply_text(f"\u2b50 Saved *{label}*\n`{address}`", parse_mode="Markdown")
+        return
+    text, markup = _addressbook_view(user.id)
+    await update.message.reply_text(text, parse_mode="Markdown", reply_markup=markup)
+
+
+async def addressbook_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await check_callback_auth(update):
+        return
+    query = update.callback_query
+    removed = db.delete_address(query.from_user.id, int(query.data.rsplit("_", 1)[1]))
+    await query.answer("Deleted" if removed else "Already removed")
+    text, markup = _addressbook_view(query.from_user.id)
+    try:
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=markup)
+    except Exception:
+        pass
 
 
 async def app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -14450,6 +14785,10 @@ def main():
 
     application.add_handler(TypeHandler(Update, track_update_user), group=-1)
     application.add_handler(CommandHandler("app", app_command))
+    application.add_handler(CommandHandler("currency", currency_command))
+    application.add_handler(CommandHandler("addressbook", addressbook_command))
+    application.add_handler(CallbackQueryHandler(currency_selected, pattern=r"^cur_[A-Z]{3}$"))
+    application.add_handler(CallbackQueryHandler(addressbook_delete, pattern=r"^ab_del_\d+$"))
 
     deposit_handler = ConversationHandler(
         entry_points=[
@@ -14536,7 +14875,8 @@ def main():
                     filters.TEXT & ~filters.COMMAND,
                     receive_withdraw_amount
                 ),
-                CallbackQueryHandler(toggle_withdraw_amount_unit, pattern=r"^wd_amt_(usd|coin)$")
+                CallbackQueryHandler(toggle_withdraw_amount_unit, pattern=r"^wd_amt_(usd|coin)$"),
+                CallbackQueryHandler(withdraw_amount_max, pattern=r"^wd_amt_max$")
             ],
             WITHDRAW_MEMO: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, receive_withdraw_memo),
@@ -14555,7 +14895,8 @@ def main():
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
                     receive_withdraw_address
-                )
+                ),
+                CallbackQueryHandler(withdraw_address_pick, pattern=r"^wd_addr_\d+$")
             ],
             WITHDRAW_CONFIRM: [
                 CallbackQueryHandler(execute_withdraw, pattern="^exec_withdraw$")
