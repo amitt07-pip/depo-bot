@@ -2924,6 +2924,15 @@ class WalletDatabase:
             "user_id INTEGER NOT NULL, network TEXT NOT NULL, address TEXT NOT NULL, label TEXT NOT NULL, "
             "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, network, address))"
         )
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS user_pins (user_id INTEGER PRIMARY KEY, pin_hash TEXT NOT NULL, "
+            "salt TEXT NOT NULL, failed INTEGER NOT NULL DEFAULT 0, locked_until REAL NOT NULL DEFAULT 0, "
+            "backup_verified INTEGER NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+        )
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS phrase_messages (user_id INTEGER NOT NULL, message_id INTEGER NOT NULL, "
+            "PRIMARY KEY (user_id, message_id))"
+        )
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS transactions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3364,6 +3373,62 @@ class WalletDatabase:
                      (code, user_id))
         conn.commit()
         conn.close()
+
+    def get_pin(self, user_id: int):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            row = conn.execute("SELECT pin_hash, salt, failed, locked_until, backup_verified FROM user_pins "
+                               "WHERE user_id = ?", (user_id,)).fetchone()
+        finally:
+            conn.close()
+        return {"hash": row[0], "salt": row[1], "failed": row[2], "locked_until": row[3],
+                "backup_verified": row[4]} if row else None
+
+    def set_pin(self, user_id: int, pin_hash: str, salt: str):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO user_pins (user_id, pin_hash, salt) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET "
+            "pin_hash = excluded.pin_hash, salt = excluded.salt, failed = 0, locked_until = 0, "
+            "updated_at = CURRENT_TIMESTAMP", (user_id, pin_hash, salt))
+        conn.commit()
+        conn.close()
+
+    def pin_failed(self, user_id: int, failed: int, locked_until: float):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE user_pins SET failed = ?, locked_until = ? WHERE user_id = ?",
+                     (failed, locked_until, user_id))
+        conn.commit()
+        conn.close()
+
+    def set_backup_verified(self, user_id: int, value: bool = True):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE user_pins SET backup_verified = ? WHERE user_id = ?", (1 if value else 0, user_id))
+        conn.commit()
+        conn.close()
+
+    def clear_pin(self, user_id: int):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("DELETE FROM user_pins WHERE user_id = ?", (user_id,))
+        conn.commit()
+        conn.close()
+
+    def add_phrase_message(self, user_id: int, message_id: int):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("INSERT OR IGNORE INTO phrase_messages (user_id, message_id) VALUES (?, ?)",
+                     (user_id, message_id))
+        conn.commit()
+        conn.close()
+
+    def pop_phrase_messages(self, user_id: int) -> list:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            ids = [r[0] for r in conn.execute("SELECT message_id FROM phrase_messages WHERE user_id = ?",
+                                              (user_id,)).fetchall()]
+            conn.execute("DELETE FROM phrase_messages WHERE user_id = ?", (user_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        return ids
 
     ADDRESS_BOOK_LIMIT = 20
 
@@ -9527,7 +9592,7 @@ REPLACE_ALL_NOTE = (
     "All your wallets come from one recovery phrase, so a new wallet means a new phrase "
     "and new addresses on every network. Move your funds off the old addresses first."
 )
-PHRASE_SENT_NOTE = "\n\n\U0001F510 _Your recovery phrase was sent and pinned in this chat._"
+PHRASE_SENT_NOTE = "\n\n\U0001F510 _Your recovery phrase is ready: pinned in this chat, or in the Vex app (More \u2192 Backup) if you set a PIN._"
 PHRASE_TITLES = {
     "new": "Your Recovery Phrase",
     "migrate": "Your Wallet Was Upgraded",
@@ -9547,7 +9612,10 @@ PHRASE_INTRO = {
 
 
 async def send_phrase_message(bot, user_id: int, phrase: str, reason: str = "show"):
-    """DM the user their recovery phrase and pin it. Returns the message or None."""
+    """DM the user their recovery phrase and pin it (or, once they have an app PIN, only
+    point them to the app). Returns the message or None."""
+    if db.get_pin(user_id):
+        return await send_phrase_app_notice(bot, user_id, reason)
     body = html.escape(phrase)
     text = (
         f"\U0001F510 <b>{PHRASE_TITLES[reason]}</b>\n\n{PHRASE_INTRO[reason]}\n\n{{phrase}}\n\n"
@@ -9574,6 +9642,7 @@ async def send_phrase_message(bot, user_id: int, phrase: str, reason: str = "sho
             await bot.pin_chat_message(chat_id=user_id, message_id=msg.message_id, disable_notification=True)
         except Exception as e:
             logger.warning(f"Could not pin phrase message for {user_id}: {e}")
+        db.add_phrase_message(user_id, msg.message_id)
     return msg
 
 
@@ -9581,6 +9650,8 @@ async def create_phrase_wallets(bot, user_id: int, reason: str = "new", phrase: 
     """Give the user wallets on every network from a (new) recovery phrase and DM it."""
     phrase = phrase or new_recovery_phrase()
     others = db.apply_phrase(user_id, phrase, derive_phrase_wallets(phrase))
+    if db.get_pin(user_id) and reason != "import":
+        db.set_backup_verified(user_id, False)
     logger.info(f"User {user_id} wallets set from a recovery phrase ({reason})")
     msg = await send_phrase_message(bot, user_id, phrase, reason) if bot else None
     for other in others:
@@ -14625,14 +14696,637 @@ class MiniAppAPI:
         return await asyncio.to_thread(_mini_history, user_id)
 
     @staticmethod
-    async def settings(user_id: int, currency: str = None) -> dict:
-        if currency in CURRENCIES:
-            db.set_currency(user_id, currency)
-        code = db.get_currency(user_id)
-        return {"currency": code, "symbol": CURRENCIES[code]}
+    async def settings(user_id: int, body: dict) -> dict:
+        if body.get("currency") in CURRENCIES:
+            db.set_currency(user_id, body["currency"])
+        if isinstance(body.get("alerts"), bool):
+            db.set_user_notification_setting(user_id, body["alerts"])
+        return await app_me(user_id)
+
+
+
+# ---------------------------------------------------------------- Mini App: PIN, phrase backup, send, swap
+PIN_MAX_TRIES = 5
+PIN_LOCK_SECONDS = 15 * 60
+_APP_LOCKS = {}
+
+
+def _pin_hash(pin: str, salt: bytes) -> str:
+    return hashlib.scrypt(pin.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32).hex()
+
+
+def _valid_pin(pin) -> bool:
+    return isinstance(pin, str) and re.fullmatch(r"\d{6}", pin) is not None
+
+
+def _norm_phrase(text) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def pin_status(user_id: int) -> dict:
+    row = db.get_pin(user_id)
+    return {
+        "has_pin": bool(row),
+        "backup_verified": bool(row and row["backup_verified"]),
+        "has_phrase": bool(db.get_phrase(user_id)),
+        "locked_for": max(0, int(row["locked_until"] - time.time())) if row else 0,
+    }
+
+
+def _pin_failure(user_id: int, row: dict) -> str:
+    failed = row["failed"] + 1
+    if failed >= PIN_MAX_TRIES:
+        db.pin_failed(user_id, 0, time.time() + PIN_LOCK_SECONDS)
+        return "Too many wrong tries. Locked for 15 minutes."
+    db.pin_failed(user_id, failed, 0)
+    left = PIN_MAX_TRIES - failed
+    return f"Wrong PIN. {left} {'try' if left == 1 else 'tries'} left."
+
+
+async def check_pin(user_id: int, pin) -> str:
+    """None when `pin` is right; otherwise the error to show (wrong tries lock the PIN)."""
+    row = db.get_pin(user_id)
+    if not row:
+        return "Set a PIN first."
+    now = time.time()
+    if row["locked_until"] > now:
+        return f"Too many wrong tries. Try again in {int((row['locked_until'] - now) // 60) + 1} min."
+    if not _valid_pin(pin):
+        return _pin_failure(user_id, row)
+    digest = await asyncio.to_thread(_pin_hash, pin, bytes.fromhex(row["salt"]))
+    if not secrets.compare_digest(digest, row["hash"]):
+        return _pin_failure(user_id, row)
+    if row["failed"]:
+        db.pin_failed(user_id, 0, 0)
+    return None
+
+
+async def store_pin(user_id: int, pin: str):
+    salt = os.urandom(16)
+    db.set_pin(user_id, await asyncio.to_thread(_pin_hash, pin, salt), salt.hex())
+
+
+def app_button_markup(label: str = "Open Vex App"):
+    if MINI_APP_URL.startswith("https://"):
+        return InlineKeyboardMarkup([[InlineKeyboardButton(label, web_app=WebAppInfo(url=MINI_APP_URL))]])
+    return None
+
+
+PHRASE_MOVED_NOTE = (
+    "\U0001F510 <b>Recovery phrase moved</b>\n\n"
+    "Your phrase is now kept in the Vex app behind your PIN. Open the app, then More \u2192 Backup."
+)
+
+
+async def send_phrase_app_notice(bot, user_id: int, reason: str = "show"):
+    """For PIN users: point to the app instead of sending the phrase in chat."""
+    lead = {
+        "new": "Your wallets now come from a new recovery phrase.\n\n",
+        "migrate": "Your wallets moved to new addresses made from a recovery phrase. "
+                   "Don't send funds to your old addresses any more.\n\n",
+        "import": "Your wallets were restored from your phrase.\n\n",
+    }.get(reason, "")
+    try:
+        return await bot.send_message(
+            user_id,
+            f"\U0001F510 <b>{PHRASE_TITLES.get(reason, 'Your Recovery Phrase')}</b>\n\n{lead}"
+            "For your safety the phrase is never sent in chat. Open the Vex app \u2192 More \u2192 Backup "
+            "and enter your PIN to see it.",
+            parse_mode="HTML", reply_markup=app_button_markup()
+        )
+    except Exception as e:
+        logger.warning(f"Phrase notice to {user_id} failed: {e}")
+        return None
+
+
+async def retire_phrase_messages(bot, user_id: int):
+    """After a PIN is set, take the phrase out of the chat: unpin, then delete (or blank) it."""
+    if bot is None:
+        return
+
+    async def scrub(message_id):
+        try:
+            await bot.unpin_chat_message(chat_id=user_id, message_id=message_id)
+        except Exception:
+            pass
+        try:
+            await bot.delete_message(user_id, message_id)
+        except Exception:
+            try:
+                await bot.edit_message_text(PHRASE_MOVED_NOTE, chat_id=user_id, message_id=message_id,
+                                            parse_mode="HTML")
+            except Exception as e:
+                logger.info(f"Could not remove phrase message {message_id} for {user_id}: {e}")
+
+    for message_id in db.pop_phrase_messages(user_id):
+        await scrub(message_id)
+    phrase = db.get_phrase(user_id)
+    for _ in range(5):
+        try:
+            pinned = (await bot.get_chat(user_id)).pinned_message
+        except Exception:
+            break
+        if not pinned or not phrase or phrase not in _norm_phrase(pinned.text or pinned.caption or ""):
+            break
+        await scrub(pinned.message_id)
+
+
+async def _app_notify(user_id: int, text: str, url: str = ""):
+    bot = MINI_APP.get("bot")
+    if bot is None:
+        return
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton("View on Explorer", url=url)]]) if url else None
+    try:
+        await bot.send_message(user_id, text, parse_mode="HTML", reply_markup=markup,
+                               disable_web_page_preview=True)
+    except Exception as e:
+        logger.info(f"App notice to {user_id} failed: {e}")
+
+
+def withdraw_address_error(network: str, address: str):
+    kind = NETWORKS[network]["type"]
+    if kind == "evm" and not (address.startswith("0x") and len(address) == 42):
+        return "Enter a valid address starting with 0x."
+    if kind == "solana" and not (32 <= len(address) <= 44):
+        return "Enter a valid Solana address."
+    if kind == "tron" and not (address.startswith("T") and len(address) == 34):
+        return "Enter a valid Tron address starting with T."
+    if kind in ("ltc", "btc") and not is_valid_btc_like_address(address, kind):
+        return f"Enter a valid {NETWORKS[network]['name']} address."
+    if kind == "ton":
+        try:
+            ton_raw_address(address)
+        except Exception:
+            return "Enter a valid GRAM (TON) address."
+    return None
+
+
+async def send_from_wallet(network: str, encrypted_key: str, to_address: str, amount: str,
+                           token: str = None, memo: str = None) -> dict:
+    """Send native coin or a built-in token from a stored wallet (key decrypted only here)."""
+    info = NETWORKS[network]
+    meta = TOKENS.get(token, {}).get("networks", {}).get(network, {}) if token else {}
+    contract = None if not token or meta.get("native") else meta.get("address")
+    key = CryptoUtils.decrypt_private_key(encrypted_key)
+    try:
+        if contract and info["type"] == "evm":
+            return await WithdrawalHandler.withdraw_evm(network, key, to_address, amount, contract)
+        if contract and info["type"] == "solana":
+            return await WithdrawalHandler.withdraw_solana_token(key, to_address, amount, contract,
+                                                                 decimals=meta.get("decimals", 6))
+        if contract and info["type"] == "tron":
+            return await WithdrawalHandler.withdraw_tron_token(key, to_address, amount, contract,
+                                                               decimals=meta.get("decimals", 6))
+        if contract:
+            return {"success": False, "error": "This token can't be sent yet."}
+        return await WithdrawalHandler.withdraw(network, key, to_address, amount, memo=memo)
+    finally:
+        key = None
+
+
+def _tx_from_result(result: dict, network: str) -> tuple:
+    tx = result.get("tx_hash") or ""
+    url = result.get("explorer_url") or ""
+    if url:
+        parsed = urlparse(url)
+        tx = ((parsed.path or "") + "/" + (parsed.fragment or "")).rstrip("/").split("/")[-1] or tx
+    elif tx and network in NETWORKS:
+        url = tx_explorer_url(network, tx)
+    return tx, url
+
+
+def _token_symbol(token, network) -> str:
+    return TOKENS[token]["symbol"] if token in TOKENS else NETWORKS[network]["symbol"]
+
+
+async def app_send_review(user_id: int, body: dict) -> dict:
+    network = str(body.get("network") or "").upper()
+    token = body.get("token") or None
+    if network not in NETWORKS or not db.get_wallet(user_id, network):
+        return {"error": "Pick a network you have a wallet on."}
+    if token and (token not in TOKENS or network not in get_available_networks_for_token(token)):
+        return {"error": "That token isn't available on this network."}
+    address = str(body.get("address") or "").strip()
+    err = withdraw_address_error(network, address)
+    if err:
+        return {"error": err}
+    info = NETWORKS[network]
+    meta = TOKENS.get(token, {}).get("networks", {}).get(network, {}) if token else {}
+    is_native = not token or meta.get("native", False)
+    symbol = _token_symbol(token, network)
+    balance = await get_withdrawable_balance(user_id, network, None if is_native else token)
+    spendable = balance
+    if is_native:
+        spendable = await resolve_withdraw_keyword_amount(user_id, network, token, "max") or Decimal("0")
+    raw = str(body.get("amount") or "").strip().lower()
+    if raw in ("max", "all"):
+        amount = spendable
+    else:
+        try:
+            amount = Decimal(raw)
+        except Exception:
+            return {"error": "Enter a valid amount."}
+    if not amount or amount <= 0:
+        return {"error": "Not enough balance to cover the network fee." if raw in ("max", "all")
+                else "Enter a valid amount."}
+    if amount > spendable:
+        fee_note = " Part is kept for the network fee." if is_native and spendable < balance else ""
+        return {"error": f"Not enough balance. Available: {_fmt_amount(spendable)} {_mini_asset(symbol)}.{fee_note}"}
+    memo = str(body.get("memo") or "").strip() or None
+    if info["type"] != "ton":
+        memo = None
+    elif memo and len(memo.encode("utf-8")) > TON_MEMO_MAX_BYTES:
+        return {"error": "Memo is too long."}
+    fee = await estimate_withdraw_fee(network, not is_native)
+    native_price = await live_usd_price(info["symbol"])
+    price = await live_usd_price(symbol)
+    return {
+        "network": network, "network_name": info["name"], "token": token,
+        "symbol": _mini_asset(symbol), "amount": _fmt_amount(amount), "address": address,
+        "memo": memo or "", "memo_supported": info["type"] == "ton",
+        "value_usd": f"{amount * price:.2f}" if price else None,
+        "fee": _fmt_amount(fee) if fee is not None else None, "fee_symbol": _mini_asset(info["symbol"]),
+        "fee_usd": f"{fee * native_price:.2f}" if fee is not None and native_price else None,
+        "total": _fmt_amount(amount + fee) if fee is not None and is_native else None,
+        "balance": _fmt_amount(balance), "spendable": _fmt_amount(spendable),
+    }
+
+
+async def app_send_confirm(user_id: int, body: dict) -> dict:
+    err = await check_pin(user_id, body.get("pin"))
+    if err:
+        return {"error": err, "pin_error": True}
+    lock = _APP_LOCKS.setdefault(user_id, asyncio.Lock())
+    if lock.locked():
+        return {"error": "Another transfer is still running."}
+    async with lock:
+        review = await app_send_review(user_id, body)
+        if review.get("error"):
+            return review
+        network = review["network"]
+        wallet = db.get_wallet(user_id, network)
+        logger.info(f"User {user_id} app send {review['amount']} {review['symbol']} on {network} "
+                    f"to {review['address'][:10]}...")
+        try:
+            result = await send_from_wallet(network, wallet["encrypted_private_key"], review["address"],
+                                            review["amount"], review["token"], review["memo"] or None)
+        except Exception as e:
+            logger.error(f"App send failed for {user_id}: {e}")
+            result = {"success": False, "error": str(e)}
+        if not result.get("success"):
+            db.log_transaction(user_id, network, "withdraw", review["amount"], None, review["address"],
+                               None, "failed")
+            return {"error": str(result.get("error") or "Send failed.")[:300]}
+        tx, url = _tx_from_result(result, network)
+        db.log_transaction(user_id, network, "withdraw", review["amount"], tx, review["address"],
+                           None, "completed")
+        ledger_asset = review["token"] or get_ledger_asset(network)
+        db.debit_balance(user_id, ledger_asset, Decimal(review["amount"]), "withdraw", network, tx)
+        await _app_notify(
+            user_id,
+            f"\U0001F4E4 <b>Sent from the Vex app</b>\n\n<b>{esc(review['amount'])} {esc(review['symbol'])}</b> "
+            f"[{esc(review['network_name'])}]\nTo <code>{esc(format_address(review['address']))}</code>",
+            url
+        )
+        return {**review, "tx_hash": tx, "url": url, "status": "submitted"}
+
+
+def _app_pair(raw, pairs: dict):
+    try:
+        key = (str(raw[0]), str(raw[1]).upper())
+    except Exception:
+        return None
+    return key if key in pairs else None
+
+
+def _pair_json(asset: str, network: str) -> dict:
+    return {"asset": asset, "network": network, "symbol": _mini_asset(asset),
+            "network_name": swap_network_name(network), "label": swap_pair_label(_mini_asset(asset), network),
+            "logo": _mini_asset((NETWORKS.get(network) or SWAP_EXTERNAL_NETWORKS.get(network) or {}).get("symbol", "")),
+            "external": network not in NETWORKS, "memo": swap_memo_label(network)}
+
+
+def _swap_is_native(asset: str, network: str) -> bool:
+    meta = TOKENS.get(asset, {}).get("networks", {}).get(network, {})
+    return asset == NETWORKS[network]["symbol"] or bool(meta.get("native"))
+
+
+async def _swap_spendable(user_id: int, asset: str, network: str) -> Decimal:
+    if _swap_is_native(asset, network):
+        return await resolve_withdraw_keyword_amount(user_id, network, None, "max") or Decimal("0")
+    return await get_withdrawable_balance(user_id, network, asset)
+
+
+async def app_swap_options(user_id: int, query: dict) -> dict:
+    own = {w["network"] for w in db.get_all_wallets(user_id) or []}
+    out = []
+    for pid, name in SWAP_PROVIDERS.items():
+        pairs = provider_pairs(pid)
+        out.append({
+            "id": pid, "name": name,
+            "available": SideShift.configured() if pid == "sideshift" else True,
+            "from": [_pair_json(a, n) for (a, n) in pairs if n in NETWORKS and n in own],
+            "to": [_pair_json(a, n) for (a, n) in pairs],
+        })
+    return {"providers": out}
+
+
+async def _swap_inputs(user_id: int, body: dict):
+    provider = body.get("provider")
+    if provider not in SWAP_PROVIDERS:
+        return None, {"error": "Pick a swap provider."}
+    pairs = provider_pairs(provider)
+    src, dst = _app_pair(body.get("from") or [], pairs), _app_pair(body.get("to") or [], pairs)
+    if not src or not dst or src == dst:
+        return None, {"error": "Pick two different assets."}
+    source = db.get_wallet(user_id, src[1])
+    if not source:
+        return None, {"error": "You have no wallet on that network."}
+    amount = None
+    raw = str(body.get("amount") or "").strip().lower()
+    spendable = await _swap_spendable(user_id, *src)
+    if raw in ("max", "all"):
+        amount = spendable
+    elif raw:
+        try:
+            amount = Decimal(raw)
+        except Exception:
+            return None, {"error": "Enter a valid amount."}
+        if amount <= 0:
+            return None, {"error": "Enter a valid amount."}
+    return {"provider": provider, "src": src, "dst": dst, "source": source, "amount": amount,
+            "spendable": spendable}, None
+
+
+async def app_swap_quote(user_id: int, body: dict) -> dict:
+    s, err = await _swap_inputs(user_id, body)
+    if err:
+        return err
+    src, dst, amount = s["src"], s["dst"], s["amount"]
+    out = {"spendable": _fmt_amount(s["spendable"]), "from": _pair_json(*src), "to": _pair_json(*dst)}
+    if s["provider"] == "lifi":
+        if not amount:
+            return {**out, "rate": None, "to_amount": None, "min": None, "max": None}
+        dest = db.get_wallet(user_id, dst[1]) or s["source"]
+        quote = await LiFi.get_quote(src, dst, amount, s["source"]["address"], dest["address"])
+        if "error" in quote:
+            return {"error": quote["error"]}
+        return {**out, "rate": str(quote["rate"]), "tool": quote.get("tool"), "min": None, "max": None,
+                "to_amount": _fmt_amount(Decimal(str(quote["to_amount"])).quantize(Decimal("0.00000001")))}
+    pair = await SideShift.get_pair(SIDESHIFT_PAIRS[src], SIDESHIFT_PAIRS[dst])
+    if "error" in pair:
+        return {"error": pair["error"]}
+    rate = Decimal(str(pair.get("rate") or 0))
+    out.update({"rate": str(rate), "min": pair.get("min"), "max": pair.get("max"), "tool": "SideShift.ai"})
+    if amount:
+        out["to_amount"] = _fmt_amount((amount * rate).quantize(Decimal("0.00000001")))
+    return out
+
+
+async def app_swap_confirm(user_id: int, body: dict) -> dict:
+    err = await check_pin(user_id, body.get("pin"))
+    if err:
+        return {"error": err, "pin_error": True}
+    lock = _APP_LOCKS.setdefault(user_id, asyncio.Lock())
+    if lock.locked():
+        return {"error": "Another transfer is still running."}
+    async with lock:
+        s, err = await _swap_inputs(user_id, body)
+        if err:
+            return err
+        src, dst, amount, source = s["src"], s["dst"], s["amount"], s["source"]
+        if not amount:
+            return {"error": "Enter an amount."}
+        if amount > s["spendable"]:
+            return {"error": f"Not enough balance. Available: {_fmt_amount(s['spendable'])} {_mini_asset(src[0])}."}
+        custom = str(body.get("dest_address") or "").strip()
+        own_dest = (db.get_wallet(user_id, dst[1]) or {}).get("address") if dst[1] in NETWORKS else None
+        dest = custom or own_dest
+        if not dest:
+            return {"error": f"Enter your {swap_network_name(dst[1])} address to receive {_mini_asset(dst[0])}."}
+        if custom:
+            bad = withdraw_address_error(dst[1], custom) if dst[1] in NETWORKS else (
+                None if _is_valid_swap_dest(custom, dst[1]) else f"Enter a valid {swap_network_name(dst[1])} address.")
+            if bad:
+                return {"error": bad}
+        memo = str(body.get("dest_memo") or "").strip() or None
+        if memo and swap_memo_label(dst[1]) == "Destination Tag" and not memo.isdigit():
+            return {"error": "A destination tag must be a number."}
+        amount_s = _fmt_amount(amount)
+        if s["provider"] == "lifi":
+            quote = await LiFi.get_quote(src, dst, amount, source["address"], dest)
+            if "error" in quote:
+                return {"error": quote["error"]}
+            key = CryptoUtils.decrypt_private_key(source["encrypted_private_key"])
+            try:
+                logger.info(f"User {user_id} app swap {amount_s} {src} -> {dst} via LI.FI")
+                result = await LiFi.execute(src[1], key, quote)
+            finally:
+                key = None
+            if not result.get("success"):
+                return {"error": str(result.get("error") or "Swap failed.")[:300]}
+            tx = result["tx_hash"]
+            swap_id = _lifi_swap_id(tx)
+            db.save_swap(swap_id, user_id, src[0], src[1], dst[0], dst[1], amount_s, "lifi", tx)
+            url = tx_explorer_url(src[1], tx)
+        else:
+            shift = await SideShift.create_variable_shift(
+                SIDESHIFT_PAIRS[src], SIDESHIFT_PAIRS[dst], settle_address=dest,
+                refund_address=source["address"], settle_memo=memo)
+            if "error" in shift:
+                return {"error": f"Could not create the order: {shift['error']}"}
+            swap_id, deposit = shift.get("id", ""), shift.get("depositAddress", "")
+            deposit_memo = shift.get("depositMemo") or None
+            if not deposit or (deposit_memo and src[1] != "TON"):
+                return {"error": "The provider returned a deposit the bot can't pay. Nothing was sent."}
+            logger.info(f"User {user_id} app swap {amount_s} {src} -> {dst} via shift {swap_id}")
+            try:
+                result = await send_from_wallet(src[1], source["encrypted_private_key"], deposit, amount_s,
+                                                None if _swap_is_native(*src) else src[0], deposit_memo)
+            except Exception as e:
+                result = {"success": False, "error": str(e)}
+            if not result.get("success"):
+                return {"error": f"Order created but the deposit wasn't sent: {str(result.get('error'))[:200]}. "
+                                 "No funds left your wallet."}
+            tx, _ = _tx_from_result(result, src[1])
+            db.save_swap(swap_id, user_id, src[0], src[1], dst[0], dst[1], amount_s, deposit, tx)
+            url = f"https://sideshift.ai/orders/{swap_id}"
+        await _app_notify(
+            user_id,
+            f"\U0001F501 <b>Swap from the Vex app</b>\n\n<b>{esc(amount_s)} {esc(_mini_asset(src[0]))}</b> \u2192 "
+            f"<b>{esc(_mini_asset(dst[0]))}</b> on {esc(swap_network_name(dst[1]))}",
+            url if s["provider"] == "lifi" else ""
+        )
+        return {"status": "submitted", "id": swap_id, "url": url, "amount": amount_s,
+                "from": _pair_json(*src), "to": _pair_json(*dst), "dest": dest}
+
+
+async def app_send_assets(user_id: int, query: dict) -> dict:
+    nets = [w["network"] for w in db.get_all_wallets(user_id) or [] if w["network"] in NETWORKS]
+    results = await asyncio.gather(*(_withdraw_assets_on_network(user_id, n) for n in nets),
+                                   return_exceptions=True)
+    rows = []
+    for net, res in zip(nets, results):
+        if isinstance(res, Exception):
+            continue
+        for token, balance, _contract, symbol in res:
+            if balance and balance > 0:
+                rows.append((net, token, Decimal(str(balance)), symbol))
+    prices = await PriceFetcher.get_prices(list({r[3] for r in rows})) if rows else {}
+    code, sym, rate = await user_money(user_id)
+    items = []
+    for net, token, balance, symbol in rows:
+        value = balance * Decimal(str(prices.get(symbol, 0) or 0))
+        items.append({"network": net, "network_name": NETWORKS[net]["name"], "token": token,
+                      "symbol": _mini_asset(symbol), "network_symbol": _mini_asset(NETWORKS[net]["symbol"]),
+                      "native": token is None or TOKENS.get(token, {}).get("networks", {}).get(net, {}).get("native", False),
+                      "balance": _fmt_amount(balance), "value": f"{value * rate:.2f}",
+                      "usd_price": str(prices.get(symbol) or ""), "memo": NETWORKS[net]["type"] == "ton"})
+    items.sort(key=lambda i: Decimal(i["value"]), reverse=True)
+    return {"items": items, "currency": code, "symbol": sym}
+
+
+async def app_addresses(user_id: int, query: dict) -> dict:
+    network = str(query.get("network") or "").upper()
+    saved = db.list_addresses(user_id)
+    out = {"saved": [{**e, "network_name": "EVM chains" if e["network"] == "EVM" else
+                      NETWORKS.get(e["network"], {}).get("name", e["network"])} for e in saved]}
+    if network in NETWORKS:
+        own = {w["address"].lower() for w in db.get_all_wallets(user_id) or []}
+        out["saved"] = [e for e in out["saved"] if _book_matches(e["network"], network)]
+        out["recent"] = [a for a in db.recent_withdraw_addresses(user_id, network)
+                         if a.lower() not in own and a.lower() not in {e["address"].lower() for e in out["saved"]}]
+    return out
+
+
+async def app_addressbook(user_id: int, body: dict) -> dict:
+    if body.get("action") == "delete":
+        try:
+            db.delete_address(user_id, int(body.get("id")))
+        except (TypeError, ValueError):
+            return {"error": "Unknown entry."}
+        return await app_addresses(user_id, {})
+    address = str(body.get("address") or "").strip()
+    label = re.sub(r"[`*_\[\]<>]", "", str(body.get("label") or "")).strip()[:24] or "Saved"
+    network = detect_network_from_address(address) if address else None
+    if isinstance(network, list):
+        network = "EVM"
+    if not network:
+        return {"error": "That address format isn't recognised."}
+    if not db.save_address(user_id, network, address, label):
+        return {"error": f"Your address book is full ({db.ADDRESS_BOOK_LIMIT})."}
+    return await app_addresses(user_id, {})
+
+
+async def app_wallets(user_id: int, query: dict = None) -> dict:
+    return {"wallets": [
+        {"network": n, "name": i["name"], "symbol": _mini_asset(i["symbol"]),
+         "address": (db.get_wallet(user_id, n) or {}).get("address")}
+        for n, i in NETWORKS.items()
+    ]}
+
+
+async def app_generate(user_id: int, body: dict) -> dict:
+    network = str(body.get("network") or "").upper()
+    bot = MINI_APP.get("bot")
+    if network == "ALL":
+        await generate_all_caption(bot, user_id)
+    elif network in NETWORKS:
+        await generate_user_wallet(bot, user_id, network)
+    else:
+        return {"error": "Unknown network."}
+    return await app_wallets(user_id)
+
+
+async def app_me(user_id: int, query: dict = None) -> dict:
+    code = db.get_currency(user_id)
+    return {**pin_status(user_id), "currency": code, "symbol": CURRENCIES[code],
+            "alerts": db.get_user_notification_setting(user_id),
+            "wallets": len(db.get_all_wallets(user_id) or [])}
+
+
+async def app_pin_set(user_id: int, body: dict) -> dict:
+    pin = body.get("pin")
+    if not _valid_pin(pin):
+        return {"error": "The PIN must be 6 digits."}
+    first = db.get_pin(user_id) is None
+    if not first:
+        err = await check_pin(user_id, body.get("old_pin"))
+        if err:
+            return {"error": err, "pin_error": True}
+    await store_pin(user_id, pin)
+    if first:
+        asyncio.create_task(retire_phrase_messages(MINI_APP.get("bot"), user_id))
+    return await app_me(user_id)
+
+
+async def app_pin_reset(user_id: int, body: dict) -> dict:
+    phrase = db.get_phrase(user_id)
+    row = db.get_pin(user_id)
+    if not phrase:
+        return {"error": "Your wallets have no recovery phrase. Ask the bot owner to reset your PIN."}
+    if row and row["locked_until"] > time.time():
+        return {"error": "Too many wrong tries. Try again later."}
+    if _norm_phrase(body.get("phrase")) != _norm_phrase(phrase):
+        if row:
+            return {"error": _pin_failure(user_id, row).replace("PIN", "phrase")}
+        return {"error": "That phrase doesn't match your wallets."}
+    if not _valid_pin(body.get("pin")):
+        return {"error": "The PIN must be 6 digits."}
+    await store_pin(user_id, body["pin"])
+    return await app_me(user_id)
+
+
+async def app_phrase(user_id: int, body: dict) -> dict:
+    phrase = db.get_phrase(user_id)
+    if not phrase:
+        return {"error": "Your wallets were made before recovery phrases, so there is nothing to back up."}
+    err = await check_pin(user_id, body.get("pin"))
+    if err:
+        return {"error": err, "pin_error": True}
+    return {"words": phrase.split()}
+
+
+async def app_backup_verify(user_id: int, body: dict) -> dict:
+    words = (db.get_phrase(user_id) or "").split()
+    answers = body.get("answers") if isinstance(body.get("answers"), dict) else {}
+    if not words or len(answers) < 3:
+        return {"error": "Answer all three words."}
+    try:
+        ok = all(words[int(i) - 1] == str(w).strip().lower() for i, w in answers.items())
+    except (ValueError, IndexError):
+        ok = False
+    if not ok:
+        return {"error": "Those words don't match. Check your backup and try again."}
+    db.set_backup_verified(user_id, True)
+    return await app_me(user_id)
+
+
+async def resetpin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Owner: /resetpin <user_id> removes a user's app PIN so they can set a new one."""
+    if not is_admin(update.effective_user.id):
+        return
+    try:
+        target = int((context.args or [""])[0])
+    except ValueError:
+        await update.message.reply_text("Usage: /resetpin <user_id>")
+        return
+    db.clear_pin(target)
+    await update.message.reply_text(f"PIN removed for {target}. They can set a new one in the app.")
+
+
+for _name, _fn in {
+    "me": app_me, "wallets": app_wallets, "generate": app_generate, "send_assets": app_send_assets,
+    "send_review": app_send_review, "send_confirm": app_send_confirm, "swap_options": app_swap_options,
+    "swap_quote": app_swap_quote, "swap_confirm": app_swap_confirm, "addresses": app_addresses,
+    "addressbook": app_addressbook, "pin_set": app_pin_set, "pin_reset": app_pin_reset,
+    "phrase": app_phrase, "backup_verify": app_backup_verify,
+}.items():
+    setattr(MiniAppAPI, _name, staticmethod(_fn))
 
 
 async def start_mini_app(application):
+    MINI_APP["bot"] = application.bot
     if not (MINI_APP_URL or os.getenv("MINI_APP_PORT")):
         return
     try:
@@ -14823,6 +15517,7 @@ def main():
     application.add_handler(CommandHandler("app", app_command))
     application.add_handler(CommandHandler("currency", currency_command))
     application.add_handler(CommandHandler("addressbook", addressbook_command))
+    application.add_handler(CommandHandler("resetpin", resetpin_command))
     application.add_handler(CallbackQueryHandler(currency_selected, pattern=r"^cur_[A-Z]{3}$"))
     application.add_handler(CallbackQueryHandler(addressbook_delete, pattern=r"^ab_del_\d+$"))
 

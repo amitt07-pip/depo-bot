@@ -78,15 +78,28 @@ def create_app(bot_token: str, api) -> web.Application:
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
         return resp
 
-    async def settings(request):
-        user = user_of(request)
+    async def _body(request):
         try:
             body = await request.json()
         except Exception:
             body = {}
-        currency = body.get("currency") if isinstance(body, dict) else None
-        data = await api.settings(user["id"], currency=currency if isinstance(currency, str) else None)
-        return web.json_response(data, headers={"Cache-Control": "no-store"})
+        return body if isinstance(body, dict) else {}
+
+    def respond(data):
+        status = 400 if isinstance(data, dict) and data.get("error") else 200
+        return web.json_response(data, status=status, headers={"Cache-Control": "no-store"})
+
+    def jpost(fn):
+        async def wrapped(request):
+            user = user_of(request)
+            return respond(await fn(user["id"], await _body(request)))
+        return wrapped
+
+    def jget(fn):
+        async def wrapped(request):
+            user = user_of(request)
+            return respond(await fn(user["id"], dict(request.query)))
+        return wrapped
 
     app = web.Application(middlewares=[security_headers], client_max_size=4096)
     app.router.add_get("/", index)
@@ -94,7 +107,16 @@ def create_app(bot_token: str, api) -> web.Application:
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))
-    app.router.add_post("/api/settings", settings)
+    for path, name in (("me", "me"), ("wallets", "wallets"), ("send/assets", "send_assets"),
+                       ("addresses", "addresses"), ("swap/options", "swap_options")):
+        if hasattr(api, name):
+            app.router.add_get(f"/api/{path}", jget(getattr(api, name)))
+    for path, name in (("settings", "settings"), ("wallets/generate", "generate"), ("send/review", "send_review"),
+                       ("send/confirm", "send_confirm"), ("swap/quote", "swap_quote"),
+                       ("swap/confirm", "swap_confirm"), ("addressbook", "addressbook"), ("pin/set", "pin_set"),
+                       ("pin/reset", "pin_reset"), ("phrase", "phrase"), ("backup/verify", "backup_verify")):
+        if hasattr(api, name):
+            app.router.add_post(f"/api/{path}", jpost(getattr(api, name)))
     return app
 
 
