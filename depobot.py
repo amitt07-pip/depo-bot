@@ -1845,11 +1845,11 @@ NETWORKS = {
     },
     "POLYGON": {
         "name": "Polygon",
-        "rpc": "https://polygon.drpc.org",
+        "rpc": "https://polygon-bor-rpc.publicnode.com",
         "rpc_fallbacks": [
-            "https://1rpc.io/matic",
-            "https://polygon-bor-rpc.publicnode.com",
-            "https://polygon.publicnode.com"
+            "https://polygon.drpc.org",
+            "https://polygon.publicnode.com",
+            "https://rpc-mainnet.matic.quiknode.pro"
         ],
         "chain_id": 137,
         "symbol": "MATIC",
@@ -3319,11 +3319,13 @@ class WalletDatabase:
         current = self.get_internal_balance(user_id, asset)
         new_balance = current + amount
         self.update_internal_balance(user_id, asset, new_balance)
+        forget_holdings(self.get_all_wallets(user_id), network)
         self.log_ledger(user_id, asset, tx_type, str(amount), network, tx_hash)
         return new_balance
 
     def debit_balance(self, user_id: int, asset: str, amount: Decimal,
                       tx_type: str, network: str = None, tx_hash: str = None) -> bool:
+        forget_holdings(self.get_all_wallets(user_id), network)
         current = self.get_internal_balance(user_id, asset)
         if current < amount:
             return False
@@ -7066,30 +7068,88 @@ async def token_balances(network: str, address: str) -> dict:
     return out
 
 
-async def wallet_holdings(network: str, address: str) -> list:
-    """[(symbol, amount, usd_or_None)] for the native coin, built-in tokens and,
-    on Solana, any other SPL tokens (which carry their own USD value)."""
+_HOLDINGS_CACHE = {}
+_HOLDINGS_INFLIGHT = {}
+HOLDINGS_TTL = 30
+HOLDINGS_BUDGET = 6
+HOLDINGS_FIRST_BUDGET = 15
+
+
+async def _fetch_holdings(network: str, address: str) -> tuple:
+    """(holdings, complete) for one wallet; native, token and SPL lookups run together."""
     info = NETWORKS[network]
-    out = []
-    try:
+
+    async def native():
         bal = await BalanceChecker.get_balance(network, address)
-        if not bal.get("error"):
-            out.append((bal.get("symbol", info["symbol"]), Decimal(str(bal.get("balance", "0"))), None))
-    except Exception as e:
-        logger.warning(f"Native balance failed for {network}: {e}")
+        if bal.get("error"):
+            raise RuntimeError(bal["error"])
+        return [(bal.get("symbol", info["symbol"]), Decimal(str(bal.get("balance", "0"))), None)]
+
+    async def tokens():
+        return [(TOKENS[k]["symbol"], amount, None)
+                for k, amount in (await token_balances(network, address)).items()]
+
+    async def spl():
+        if network != "SOLANA":
+            return []
+        out = []
+        for h in await solana_extra_holdings(address):
+            sym = re.sub(r"[^A-Za-z0-9.$_-]", "", str(h["symbol"]))[:10] or "SPL"
+            out.append((sym, h["balance"], h["usd_value"]))
+        return out
+
+    out, complete = [], True
+    for part, res in zip(("Native balance", "Token balances", "Solana token list"),
+                         await asyncio.gather(native(), tokens(), spl(), return_exceptions=True)):
+        if isinstance(res, Exception):
+            complete = False
+            logger.warning(f"{part} failed for {network}: {res}")
+        else:
+            out.extend(res)
+    return out, complete
+
+
+async def wallet_holdings(network: str, address: str, fresh: bool = False) -> list:
+    """[(symbol, amount, usd_or_None)] for the native coin, built-in tokens and,
+    on Solana, any other SPL tokens (which carry their own USD value).
+
+    Results are cached briefly; a slow network falls back to its last known holdings
+    after HOLDINGS_BUDGET seconds while the lookup finishes in the background."""
+    key = (network, address)
+    hit = _HOLDINGS_CACHE.get(key)
+    if hit and not fresh and time.time() - hit[0] < HOLDINGS_TTL:
+        return hit[1]
+    task = _HOLDINGS_INFLIGHT.get(key)
+    if task is None:
+        task = asyncio.ensure_future(_fetch_holdings(network, address))
+        _HOLDINGS_INFLIGHT[key] = task
+
+        def _store(t):
+            _HOLDINGS_INFLIGHT.pop(key, None)
+            if t.cancelled() or t.exception() is not None:
+                return
+            result, complete = t.result()
+            if complete or key not in _HOLDINGS_CACHE:
+                _HOLDINGS_CACHE[key] = (time.time(), result)
+        task.add_done_callback(_store)
     try:
-        for token_key, amount in (await token_balances(network, address)).items():
-            out.append((TOKENS[token_key]["symbol"], amount, None))
-    except Exception as e:
-        logger.warning(f"Token balances failed for {network}: {e}")
-    if network == "SOLANA":
-        try:
-            for h in await solana_extra_holdings(address):
-                sym = re.sub(r"[^A-Za-z0-9.$_-]", "", str(h["symbol"]))[:10] or "SPL"
-                out.append((sym, h["balance"], h["usd_value"]))
-        except Exception as e:
-            logger.warning(f"Solana token list failed for {address}: {e}")
-    return out
+        result, complete = await asyncio.wait_for(
+            asyncio.shield(task), HOLDINGS_BUDGET if hit else HOLDINGS_FIRST_BUDGET
+        )
+    except asyncio.TimeoutError:
+        if hit:
+            logger.info(f"Holdings for {network} still loading; showing cached balances")
+            return hit[1]
+        raise
+    return result if complete or not hit else hit[1]
+
+
+def forget_holdings(wallets, network: str = None):
+    """Mark cached holdings stale (kept only as a fallback) after funds move."""
+    for w in wallets or []:
+        key = (w.get("network"), w.get("address"))
+        if (network is None or key[0] == network) and key in _HOLDINGS_CACHE:
+            _HOLDINGS_CACHE[key] = (0, _HOLDINGS_CACHE[key][1])
 
 
 async def build_balance_screen(wallets: list, bot=None):
@@ -14178,7 +14238,6 @@ MINI_APP_URL = os.getenv("MINI_APP_URL", "").strip()
 MINI_APP_HOST = os.getenv("MINI_APP_HOST", "127.0.0.1")
 MINI_APP_PORT = int(os.getenv("MINI_APP_PORT", "8080") or 8080)
 MINI_APP = {"runner": None}
-_MINI_BAL_CACHE = {}
 _MINI_QR_CACHE = {}
 
 
@@ -14240,13 +14299,10 @@ class MiniAppAPI:
         return is_authorized(user_id)
 
     @staticmethod
-    async def balances(user_id: int) -> dict:
-        hit = _MINI_BAL_CACHE.get(user_id)
-        if hit and time.time() - hit[0] < 20:
-            return hit[1]
+    async def balances(user_id: int, fresh: bool = False) -> dict:
         wallets = [w for w in (db.get_all_wallets(user_id) or []) if w.get("network") in NETWORKS]
         results = await asyncio.gather(
-            *(wallet_holdings(w["network"], w["address"]) for w in wallets), return_exceptions=True
+            *(wallet_holdings(w["network"], w["address"], fresh) for w in wallets), return_exceptions=True
         )
         rows = []
         for w, res in zip(wallets, results):
@@ -14268,7 +14324,6 @@ class MiniAppAPI:
         holdings.sort(key=lambda h: Decimal(h["usd"]), reverse=True)
         data = {"total_usd": f"{total:.2f}", "wallets": len(wallets),
                 "holdings": holdings, "updated": ist_clock()}
-        _MINI_BAL_CACHE[user_id] = (time.time(), data)
         return data
 
     @staticmethod

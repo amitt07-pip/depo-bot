@@ -108,7 +108,8 @@ function inChat(cmd) { haptic(); if (tg) { tg.close(); } else toast("Use " + cmd
 async function balances(force) {
   if (!cache["/api/balances"] || force) view.innerHTML = skeleton(4);
   try {
-    const d = await api("/api/balances", force);
+    const d = await api(force ? "/api/balances?fresh=1" : "/api/balances", force);
+    cache["/api/balances"] = d;
     if (tab !== "balances") return;
     const rows = d.holdings.map(h => `
       <div class="item">${logo(h.symbol, h.native ? null : h.network_symbol)}
