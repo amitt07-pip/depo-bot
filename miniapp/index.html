@@ -263,6 +263,52 @@ text-align:center;font:800 26px "JetBrains Mono",ui-monospace,monospace;outline:
 .meter i{display:block;height:100%;width:0;border-radius:4px;transition:.25s}
 .mlabel{font-size:11px;color:var(--muted);margin:0 2px 6px;min-height:14px}
 .abox .center{text-align:center}
+
+/* onboarding + reset */
+.onb{text-align:center;padding:18px 4px 8px}
+.onb-ic{width:76px;height:76px;border-radius:24px;margin:8px auto 16px;display:grid;place-items:center;background:var(--grad);box-shadow:0 14px 40px rgba(110,116,255,.35)}
+.onb-ic svg.i{width:36px;height:36px;color:#fff}
+.onb h2{font-size:24px;letter-spacing:-.4px}.onb>p{color:var(--muted);font-size:14px;margin:8px auto 18px;max-width:320px;line-height:1.5}
+.steps{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:var(--r);text-align:left}
+.stp{display:flex;gap:12px;align-items:center;padding:14px;border-bottom:1px solid var(--line)}.stp:last-child{border-bottom:0}
+.stp b{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--card3);font-size:13px;flex:none}
+.stp.done b{background:rgba(22,199,132,.18);color:var(--good)}
+.stp span{font-weight:700;font-size:14px}.stp small{display:block;color:var(--muted);font-weight:500;font-size:12px;margin-top:2px}
+.warnbox{background:rgba(234,57,67,.07);border:1px solid rgba(234,57,67,.25);border-radius:14px;padding:12px 14px;font-size:13px;line-height:1.55;color:#e6e8ee;display:flex;flex-direction:column;gap:6px}
+.ack{display:flex;gap:10px;align-items:flex-start;font-size:13px;margin-top:14px;color:var(--text)}
+.ack input{width:18px;height:18px;accent-color:var(--accent);flex:none;margin-top:1px}
+.btn.danger{background:var(--bad)}
+.phw{background:rgba(245,165,36,.08);border:1px solid rgba(245,165,36,.28);color:#f3d9a4;border-radius:14px;padding:12px 14px;font-size:13px;line-height:1.5;margin-bottom:10px}
+/* landing */
+.land{max-width:1120px;margin:0 auto;padding:0 4px 40px}
+.lnav{display:flex;align-items:center;justify-content:space-between;padding:6px 0 18px}
+.lnav .brand{font-size:19px}.lnav div{display:flex;gap:8px}
+.lnav .btn{padding:10px 16px;font-size:14px}
+.lhero{display:grid;gap:28px;align-items:center;padding:26px 0 10px}
+.lhero h1{font-size:40px;line-height:1.08;letter-spacing:-1.2px;font-weight:800}
+.lhero h1 em{font-style:normal;background:linear-gradient(90deg,#8f95ff,#b69cff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lhero p{color:var(--muted);font-size:16px;line-height:1.6;margin:16px 0 22px;max-width:520px}
+.lcta{display:flex;gap:10px;flex-wrap:wrap}.lcta .btn{padding:14px 22px}
+.ltrust{display:flex;gap:16px;flex-wrap:wrap;margin-top:18px;color:var(--muted);font-size:13px}
+.ltrust span{display:flex;align-items:center;gap:6px}.ltrust svg.i{width:16px;height:16px;color:var(--good)}
+.mock{background:var(--card);border:1px solid var(--line2);border-radius:28px;padding:20px;box-shadow:0 30px 80px rgba(0,0,0,.5),0 0 0 8px rgba(255,255,255,.02);max-width:360px;width:100%;justify-self:center}
+.mock small{color:var(--muted);font-size:12px}.mock .mv{font-size:32px;font-weight:800;letter-spacing:-.8px;margin:4px 0 8px}
+.mock .item{padding:11px 0}.mock .list{background:transparent;border:0;margin-top:14px}
+.lsec{margin-top:54px}.lsec h2{font-size:28px;letter-spacing:-.6px;text-align:center}.lsec>p{color:var(--muted);text-align:center;margin:8px auto 24px;max-width:520px;line-height:1.5}
+.fgrid{display:grid;grid-template-columns:1fr;gap:12px}
+.feat{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px}
+.feat b{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:rgba(110,116,255,.14);color:#a5a9ff;margin-bottom:14px}
+.feat h3{font-size:16px}.feat p{color:var(--muted);font-size:13.5px;line-height:1.55;margin-top:6px}
+.hsteps{display:grid;gap:12px}
+.hstep{display:flex;gap:14px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px}
+.hstep i{font-style:normal;width:34px;height:34px;border-radius:50%;background:var(--grad);display:grid;place-items:center;font-weight:800;flex:none}
+.hstep h3{font-size:15px}.hstep p{color:var(--muted);font-size:13px;margin-top:4px;line-height:1.5}
+.lfoot{margin-top:54px;text-align:center;background:linear-gradient(135deg,rgba(110,116,255,.16),rgba(139,92,246,.1));border:1px solid var(--line2);border-radius:24px;padding:32px 20px}
+.lfoot h2{font-size:26px;letter-spacing:-.5px}.lfoot p{color:var(--muted);margin:8px 0 18px}
+.lcopy{color:var(--dim);font-size:12px;text-align:center;margin-top:26px}
+.aback{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:13px;font-weight:600;text-decoration:none;margin-bottom:10px}
+.aback svg.i{width:16px;height:16px}
+@media(min-width:900px){.lhero{grid-template-columns:1.15fr .85fr;padding:56px 0 20px}.lhero h1{font-size:58px}.fgrid{grid-template-columns:repeat(3,1fr)}.hsteps{grid-template-columns:repeat(3,1fr)}}
 /* desktop */
 @media(min-width:960px){
 body{padding:0 32px 48px 280px}
@@ -344,7 +390,7 @@ const CURRENCIES = ["USD", "INR", "EUR"];
 const cache = {};
 let CFG = null, WHO = null;
 function hdrs(json) { const h = {"X-Vex": "1"}; if (initData) h["X-Init-Data"] = initData; if (json) h["Content-Type"] = "application/json"; return h; }
-function authFail(r) { if (r.status === 401 && !tg) showAuth(); }
+function authFail(r) { if (r.status === 401 && !tg) showLanding(); }
 async function apost(path, body) {
   const r = await fetch(path, {method: "POST", headers: hdrs(true), body: JSON.stringify(body || {})});
   const d = await r.json().catch(() => ({error: "Server error"}));
@@ -354,7 +400,7 @@ async function apost(path, body) {
 const A = {mode: "login", email: ""};
 async function showAuth(mode) {
   if (mode) A.mode = mode;
-  document.getElementById("auth").classList.add("on");
+  const ael = document.getElementById("auth"); ael.classList.add("on"); ael.scrollTop = 0;
   if (!CFG) { try { CFG = await (await fetch("/api/auth/config", {headers: hdrs()})).json(); } catch (e) { CFG = {}; } }
   renderAuth();
 }
@@ -384,7 +430,7 @@ function renderAuth() {
     body = `<h3>Forgot password</h3><p class="hint">We'll email you a code to set a new one.</p>${field("aemail", "email", "Email", "email")}
       <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">Send code</button>${back}`;
   }
-  el.innerHTML = `<div class="abox">${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
+  el.innerHTML = `<div class="abox"><a href="#" class="aback" onclick="showLanding();return false">${ic("back")} Back</a>${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
   if (document.getElementById("otp")) { setupOtp(m === "verify"); resendTick(); }
   const np = document.querySelector('input[autocomplete="new-password"]'); if (np) np.addEventListener("input", () => pwMeter(np.value));
   const e = document.getElementById("aemail"); if (e) e.value = A.email;
@@ -1133,6 +1179,124 @@ async function swapConfirm() {
   } catch (e) { btn.disabled = false; btn.textContent = "Swap"; err.textContent = e.message; }
 }
 
+
+// ---------- onboarding, reset, landing
+let ONB = false;
+function needOnboard() {
+  if (!me || !me.has_phrase || me.backup_verified) return false;
+  let skipped = false; try { skipped = localStorage.getItem("vex_onb_" + BAL_KEY) === "1"; } catch (e) {}
+  return me.new_wallets || (!me.has_pin && !skipped);
+}
+function afterMe() {
+  if (needOnboard()) { tab = "onboard"; onboard(); return; }
+  if (tab === "balances" && cache["/api/balances"]) renderBalances(cache["/api/balances"], false);
+}
+function onboard(title) {
+  ONB = true; setBack(null); scrollTo(0, 0);
+  view.innerHTML = `<div class="onb"><div class="onb-ic">${ic("shield")}</div>
+    <h2>${esc(title || "Your wallet is ready")}</h2>
+    <p>Your addresses are ready to receive crypto. Take a minute to protect them.</p>
+    <div class="steps">
+      <div class="stp ${me.has_pin ? "done" : ""}"><b>${me.has_pin ? ic("check") : 1}</b><span>Create a 6-digit PIN<small>Needed to send, swap and view your phrase</small></span></div>
+      <div class="stp"><b>2</b><span>Write down your recovery phrase<small>12 words that restore your wallet anywhere</small></span></div>
+      <div class="stp"><b>3</b><span>Confirm 3 words<small>So you know your backup is right</small></span></div></div>
+    <button class="btn full" onclick="onboardGo()">${me.has_pin ? "Back up my phrase" : "Get started"}</button>
+    <button class="btn ghost full" style="margin-top:10px" onclick="onboardLater()">I'll do it later</button></div>`;
+}
+async function onboardGo() {
+  haptic();
+  let pin = null;
+  if (!me.has_pin) {
+    for (;;) {
+      const a = await askPin("Create a PIN", "Step 1 of 3 · choose 6 digits"); if (a === null) return;
+      const b = await askPin("Repeat your PIN", "Enter the same 6 digits again."); if (b === null) return;
+      if (a !== b) { toast("PINs didn't match. Try again."); continue; }
+      try { me = await post("/api/pin/set", {pin: a}); pin = a; break; } catch (e) { toast(e.message); return; }
+    }
+  }
+  try {
+    const r = pin ? await post("/api/phrase", {pin}) : await withPin("Show recovery phrase", p => post("/api/phrase", {pin: p}));
+    if (r) renderPhrase(r.words);
+  } catch (e) { toast(e.message); }
+}
+function onboardLater() { haptic(); ONB = false; try { localStorage.setItem("vex_onb_" + BAL_KEY, "1"); } catch (e) {} if (me) me.new_wallets = false; go("balances"); }
+function renderPhrase(words) {
+  window._words = words;
+  view.innerHTML = page(ONB ? "Step 2 of 3 · Recovery phrase" : "Recovery phrase", () => ONB ? onboard() : moreOpen("backup"), `
+    <div class="phw"><b>Write these 12 words down in order</b> and keep them offline. Anyone with them controls your funds. Vex will never ask for them.</div>
+    <div class="words">${words.map((w, i) => `<div><span>${i + 1}</span>${esc(w)}</div>`).join("")}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px">
+      <button class="btn ghost" onclick="copyText(_words.join(' '),'Phrase copied')">${ic("copy")} Copy</button>
+      <button class="btn" onclick="startQuiz()">I've saved it</button></div>`);
+}
+function onboardDone() {
+  ONB = false; tab = "onboard"; setBack(null);
+  try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+  view.innerHTML = `<div class="onb"><div class="onb-ic" style="background:var(--good)">${ic("check")}</div><h2>You're all set</h2>
+    <p>Your PIN is on and your recovery phrase is backed up. You can deposit crypto now.</p>
+    <button class="btn full" onclick="go('deposit')">${ic("receive")} Receive crypto</button>
+    <button class="btn ghost full" style="margin-top:10px" onclick="go('balances')">Go to wallet</button></div>`;
+}
+function resetWallets() {
+  haptic();
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div>
+    <div class="logo" style="width:56px;height:56px;margin:6px auto 12px"><div class="ph out" style="width:56px;height:56px">${ic("refresh")}</div></div>
+    <h2 style="font-size:22px">Reset to new addresses?</h2><div class="st">Please read this carefully.</div>
+    <div class="warnbox">
+      <div>• Every network gets a <b>new address</b> and you get a <b>new 12-word phrase</b>.</div>
+      <div>• Your current addresses will stop showing in Vex. Anything sent to them later won't appear here.</div>
+      <div>• Your old phrase will no longer open this account.</div>
+      <div>• Move all funds out first. The reset is blocked while your wallets still hold a balance.</div></div>
+    <label class="ack"><input type="checkbox" id="rsAck" onchange="document.getElementById('rsGo').disabled=!this.checked">I've moved my funds and I understand my current addresses will be replaced.</label>
+    <div class="err" id="rsErr"></div>
+    <div class="btns"><button class="btn ghost" onclick="closeSheet()">Cancel</button><button class="btn danger" id="rsGo" disabled onclick="doResetWallets(false)">Reset addresses</button></div>`;
+  document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
+}
+async function doResetWallets(force) {
+  const err = document.getElementById("rsErr"); if (err) err.textContent = "";
+  if (!(await requirePin())) return;
+  try {
+    const r = await withPin("Confirm reset", pin => post("/api/wallets/reset", {pin, force}));
+    if (!r) return;
+    me = r; closeSheet(); dropBal();
+    ["/api/deposit", "/api/wallets", "/api/history", "/api/send/assets"].forEach(k => delete cache[k]);
+    toast("New addresses created"); tab = "onboard"; onboard("New addresses ready");
+  } catch (e) {
+    if (err) err.innerHTML = esc(e.message) + (e.data && e.data.funds ? `<br><a href="#" style="color:var(--bad);font-weight:700" onclick="doResetWallets(true);return false">Reset anyway</a>` : "");
+  }
+}
+function showLanding() {
+  const el = document.getElementById("auth"); el.classList.add("on"); el.scrollTop = 0;
+  const F = (icn, t, d) => `<div class="feat"><b>${ic(icn)}</b><h3>${t}</h3><p>${d}</p></div>`;
+  const mrow = (sym, net, v, amt) => `<div class="item">${logo(sym)}<div class="grow"><div class="name">${sym}</div><div class="sub">${net}</div></div><div class="right"><div class="amt">${v}</div><div class="val">${amt}</div></div></div>`;
+  el.innerHTML = `<div class="land">
+    <div class="lnav"><div class="brand"><i>V</i>Vex Wallet</div><div><button class="btn ghost" onclick="showAuth('login')">Log in</button><button class="btn" onclick="showAuth('signup')">Sign up</button></div></div>
+    <section class="lhero"><div>
+      <h1>Crypto made simple.<br><em>Secure by design.</em></h1>
+      <p>Hold, send, receive and swap your crypto in one wallet, right inside Telegram or here on the web. Your keys come from a recovery phrase only you hold.</p>
+      <div class="lcta"><button class="btn" onclick="showAuth('signup')">Create a free wallet</button><button class="btn ghost" onclick="showAuth('login')">I have an account</button></div>
+      <div class="ltrust"><span>${ic("check")} No fees to open</span><span>${ic("check")} PIN-protected</span><span>${ic("check")} Works with Telegram</span></div></div>
+      <div class="mock"><small>Total balance</small><div class="mv">$12,480.55</div><span class="hchg pos">+$214.20 (+1.75%) <span>24h</span></span>
+        <div class="list">${mrow("USDT", "Tether", "$6,200.00", "6,200 USDT")}${mrow("BTC", "Bitcoin", "$3,915.40", "0.041 BTC")}${mrow("GRAM", "GRAM (prev. TON)", "$1,420.15", "458 GRAM")}${mrow("SOL", "Solana", "$945.00", "6.3 SOL")}</div></div></section>
+    <section class="lsec"><h2>Everything you need in one wallet</h2><p>Built for everyday crypto: fast to use, clear about every fee, and safe by default.</p>
+      <div class="fgrid">
+        ${F("wallet", "All your crypto together", "Stablecoins, Bitcoin, Ethereum, GRAM and more in one place, with live prices and 24h changes.")}
+        ${F("swap", "Swap in seconds", "Pick a token and its network, see the rate and what you'll get, then confirm with your PIN.")}
+        ${F("send", "Send with confidence", "Fee shown up front, Max that leaves room for gas, memo reminders, saved addresses.")}
+        ${F("lock", "PIN on every move", "Sends, swaps and your recovery phrase all need your 6-digit PIN. Wrong tries lock the app.")}
+        ${F("key", "You own the keys", "A 12-word recovery phrase restores your wallet on any device or Telegram account.")}
+        ${F("bell", "Instant alerts", "Deposit and withdrawal alerts in Telegram, or by email if you only use the web.")}
+      </div></section>
+    <section class="lsec"><h2>Get started in a minute</h2><p>No paperwork. Your addresses are ready as soon as you sign up.</p>
+      <div class="hsteps">
+        <div class="hstep"><i>1</i><div><h3>Sign up</h3><p>Use your email, or log in with Telegram.</p></div></div>
+        <div class="hstep"><i>2</i><div><h3>Secure it</h3><p>Create a PIN and back up your 12-word phrase.</p></div></div>
+        <div class="hstep"><i>3</i><div><h3>Deposit & go</h3><p>Copy your address or QR, then send, receive and swap.</p></div></div></div></section>
+    <section class="lfoot"><h2>Ready to try Vex?</h2><p>Create your wallet now. It's free.</p>
+      <div class="lcta" style="justify-content:center"><button class="btn" onclick="showAuth('signup')">Sign up with email</button><button class="btn ghost" onclick="showAuth('login')">Log in</button></div></section>
+    <div class="lcopy">© ${new Date().getFullYear()} Vex Wallet · Vex never asks for your PIN or recovery phrase.</div></div>`;
+}
+
 // ---------- More: wallets, backup, security, address book, settings
 async function more() { moreOpen(); }
 async function moreOpen(section) {
@@ -1175,7 +1339,8 @@ async function moreOpen(section) {
       <div class="list">${d.wallets.map((w, i) => `<div class="item">${logo(w.symbol)}<div class="grow"><div class="name">${esc(w.name)}</div>
         <div class="sub">${w.address ? esc(w.address) : "No wallet yet"}</div></div>
         ${w.address ? `<button class="pill" onclick="copyText(_wl[${i}].address,'Address copied')">Copy</button>` : `<button class="pill on" onclick="genWallet('${esc(w.network)}')">Create</button>`}</div>`).join("")}</div>
-      <div class="hint" style="margin-top:12px">Replacing wallets stays in the chat (/generate) for safety.</div>`);
+      <div class="section"><span>Danger zone</span></div>
+      <div class="list"><button class="srow" onclick="resetWallets()"><span class="si" style="color:var(--bad)">${ic("refresh")}</span><span class="t" style="color:var(--bad)">Reset to new addresses<small>Replace every address with a new wallet and phrase</small></span><span class="r">${ic("chev")}</span></button></div>`);
     return;
   }
   if (section === "backup") {
@@ -1226,14 +1391,7 @@ async function showPhrase() {
   if (!(await requirePin())) return;
   try {
     const r = await withPin("Show recovery phrase", pin => post("/api/phrase", {pin}));
-    if (!r) return;
-    window._words = r.words;
-    view.innerHTML = page("Recovery phrase", () => moreOpen("backup"), `
-      <div class="warn" style="text-align:center;margin:0 0 6px">Write these words down in order. Never share them or screenshot them.</div>
-      <div class="words">${r.words.map((w, i) => `<div><span>${i + 1}</span>${esc(w)}</div>`).join("")}</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px">
-        <button class="btn ghost" onclick="copyText(_words.join(' '),'Phrase copied')">Copy</button>
-        <button class="btn" onclick="startQuiz()">I've saved it</button></div>`);
+    if (r) renderPhrase(r.words);
   } catch (e) { toast(e.message); }
 }
 let Q = {};
@@ -1246,14 +1404,14 @@ function startQuiz() {
   renderQuiz();
 }
 function renderQuiz(msg) {
-  view.innerHTML = page("Check your backup", () => moreOpen("backup"), `<div class="hint" style="text-align:left">Pick the right word for each spot.</div>
+  view.innerHTML = page(ONB ? "Step 3 of 3 · Check your backup" : "Check your backup", () => ONB ? onboard() : moreOpen("backup"), `<div class="hint" style="text-align:left">Pick the right word for each spot.</div>
     ${Q.idx.map((n, k) => `<div class="quiz"><div class="label">Word #${n + 1}</div><div class="opts">${Q.opts[k].map(o =>
       `<button class="pill ${Q.picks[n + 1] === o ? "on" : ""}" onclick="Q.picks[${n + 1}]='${esc(o)}';renderQuiz()">${esc(o)}</button>`).join("")}</div></div>`).join("")}
     <div class="err">${esc(msg || "")}</div><button class="btn full" onclick="submitQuiz()">Verify</button>`);
 }
 async function submitQuiz() {
   if (Object.keys(Q.picks).length < 3) { renderQuiz("Pick a word for each spot."); return; }
-  try { me = await post("/api/backup/verify", {answers: Q.picks}); toast("Backup verified"); try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {} moreOpen("backup"); }
+  try { me = await post("/api/backup/verify", {answers: Q.picks}); toast("Backup verified"); if (ONB) { onboardDone(); return; } try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {} moreOpen("backup"); }
   catch (e) { Q.picks = {}; renderQuiz(e.message); }
 }
 
@@ -1261,7 +1419,7 @@ function go(t) {
   if (t === "deposit" && tab !== "deposit") { depTok = depNet = null; depQuery = ""; if (depPreset) { [depTok, depNet] = depPreset; depPreset = null; } }
   scrollTo(0, 0);
   if (t === "send" && tab !== "send" && S.step === "done") sendReset();
-  tab = t; haptic(); closeSheet(); setBack(null);
+  tab = t; haptic(); closeSheet(); setBack(null); if (t !== "more") ONB = false;
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   ({balances, deposit, history, send, swap, more})[t]();
 }
@@ -1280,12 +1438,12 @@ function startWeb() {
   fetch("/api/auth/whoami", {headers: hdrs()}).then(r => r.ok ? r.json() : Promise.reject()).then(w => {
     WHO = w; BAL_KEY = "vex_bal_" + w.user_id; setAcct();
     document.getElementById("who").textContent = w.email ? w.email.split("@")[0] : "Telegram";
-    balances(); loadMe().then(() => { if (tab === "balances" && cache["/api/balances"]) renderBalances(cache["/api/balances"], false); }).catch(() => {});
-  }).catch(() => showAuth());
+    balances(); loadMe().then(afterMe).catch(() => {});
+  }).catch(() => showLanding());
 }
 setAcct();
 if (!initData) startWeb();
-else { balances(); loadMe().then(() => { if (tab === "balances" && cache["/api/balances"]) renderBalances(cache["/api/balances"], false); }).catch(() => {}); }
+else { balances(); loadMe().then(afterMe).catch(() => {}); }
 </script>
 </body>
 </html>

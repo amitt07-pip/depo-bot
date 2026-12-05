@@ -224,7 +224,8 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     for path, name in (("settings", "settings"), ("wallets/generate", "generate"), ("send/review", "send_review"),
                        ("send/confirm", "send_confirm"), ("swap/quote", "swap_quote"),
                        ("swap/confirm", "swap_confirm"), ("addressbook", "addressbook"), ("pin/set", "pin_set"),
-                       ("pin/reset", "pin_reset"), ("phrase", "phrase"), ("backup/verify", "backup_verify")):
+                       ("pin/reset", "pin_reset"), ("phrase", "phrase"), ("backup/verify", "backup_verify"),
+                       ("wallets/reset", "wallets_reset")):
         if hasattr(api, name):
             app.router.add_post(f"/api/{path}", jpost(getattr(api, name)))
     return app

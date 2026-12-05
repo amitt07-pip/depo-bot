@@ -73,11 +73,12 @@ class RateLimiter:
 
 
 class WebAuth:
-    def __init__(self, db_path: str, bot_token: str, link_hook=None, brand: str = "Vex"):
+    def __init__(self, db_path: str, bot_token: str, link_hook=None, brand: str = "Vex", on_verified=None):
         self.db_path = db_path
         self.bot_token = bot_token
         self.link_hook = link_hook  # async (old_user_id, telegram_id) -> error str | None
         self.brand = brand
+        self.on_verified = on_verified  # async (user_id): runs once the email is verified
         self.limits = RateLimiter()
         self._init_db()
 
@@ -310,6 +311,11 @@ Didn't request this? You can safely ignore this email.</div>"""
             return {"error": err}, None
         with self._conn() as c:
             c.execute("UPDATE web_accounts SET verified = 1 WHERE id = ?", (acc["id"],))
+        if self.on_verified:
+            try:
+                await self.on_verified(acc["user_id"])
+            except Exception as e:
+                logger.warning(f"Post-verification setup failed for {acc['user_id']}: {e}")
         return {"ok": True}, self.new_session(acc["user_id"], acc["id"])
 
     async def login(self, ip: str, body: dict):

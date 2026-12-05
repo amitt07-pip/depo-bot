@@ -7712,6 +7712,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.add_authorized_user(user_id=user_id, username=username)
         load_authorized_users()
 
+    try:
+        await ensure_user_wallets(context.bot, user_id)
+    except Exception as e:
+        logger.error(f"Automatic wallet creation failed for {user_id}: {e}")
+
     menu_text, dash_png = await build_dashboard(user_id, user_name, context.bot)
 
     if await send_rich_screen(
@@ -9823,6 +9828,20 @@ async def send_phrase_message(bot, user_id: int, phrase: str, reason: str = "sho
             logger.warning(f"Could not pin phrase message for {user_id}: {e}")
         db.add_phrase_message(user_id, msg.message_id)
     return msg
+
+
+_WALLET_INIT_LOCKS = {}
+
+
+async def ensure_user_wallets(bot, user_id: int) -> bool:
+    """Give a brand-new account a recovery phrase and wallets on every network. True if made now."""
+    if db.get_all_wallets(user_id) or db.get_phrase(user_id):
+        return False
+    async with _WALLET_INIT_LOCKS.setdefault(user_id, asyncio.Lock()):
+        if db.get_all_wallets(user_id) or db.get_phrase(user_id):
+            return False
+        await create_phrase_wallets(bot, user_id, "new")
+        return True
 
 
 async def create_phrase_wallets(bot, user_id: int, reason: str = "new", phrase: str = None):
@@ -14841,6 +14860,10 @@ class MiniAppAPI:
     async def balances(user_id: int, fresh: bool = False, wait: bool = False) -> dict:
         """Opens instantly from cached balances (`stale` set while a refresh runs in the background);
         `wait` waits for that refresh, `fresh` forces a live lookup."""
+        try:
+            await ensure_user_wallets(MINI_APP.get("bot"), user_id)
+        except Exception as e:
+            logger.error(f"Automatic wallet creation failed for {user_id}: {e}")
         wallets = [w for w in (db.get_all_wallets(user_id) or []) if w.get("network") in NETWORKS]
         quick = not fresh and not wait
         stale_any = False
@@ -15048,23 +15071,37 @@ async def retire_phrase_messages(bot, user_id: int):
         await scrub(pinned.message_id)
 
 
+async def _holds_funds(user_id: int):
+    """True/False whether any of the user's wallets holds a balance; None if a lookup failed."""
+    wallets = [w for w in (db.get_all_wallets(user_id) or []) if w.get("network") in NETWORKS]
+    results = await asyncio.gather(*(wallet_holdings(w["network"], w["address"], True) for w in wallets),
+                                   return_exceptions=True)
+    if any(isinstance(r, Exception) for r in results):
+        return None
+    return any(amount and amount > 0 for r in results for _, amount, _ in r)
+
+
 async def link_web_account(old_id: int, telegram_id: int):
-    """Connect an email account to a Telegram account. The Telegram account's wallets win;
-    the email account's wallets are dropped only if they hold nothing. Returns an error or None."""
+    """Connect an email account to a Telegram account. The Telegram account's wallets win unless
+    only the email account holds funds; connecting is blocked when both do. Returns an error or None."""
     if not is_authorized(telegram_id):
         return "That Telegram account isn't allowed to use the bot."
-    mine = db.get_all_wallets(old_id) or []
     if not db.get_all_wallets(telegram_id):
         db.move_user(old_id, telegram_id)
         return None
+    if not db.get_all_wallets(old_id):
+        db.drop_user_wallets(old_id)
+        db.move_user(old_id, telegram_id)
+        return None
+    tg_funds, mine = await asyncio.gather(_holds_funds(telegram_id), _holds_funds(old_id))
+    if tg_funds is None or mine is None:
+        return "Couldn't check your balances right now. Try again in a minute."
+    if tg_funds and mine:
+        return ("Both accounts hold funds. Move the funds out of this email account first, "
+                "then connect Telegram.")
     if mine:
-        results = await asyncio.gather(*(wallet_holdings(w["network"], w["address"], True) for w in mine),
-                                       return_exceptions=True)
-        if any(isinstance(r, Exception) for r in results):
-            return "Couldn't check your balances right now. Try again in a minute."
-        if any(amount and amount > 0 for r in results for _, amount, _ in r):
-            return ("Both accounts hold funds. Move the funds out of this email account first, "
-                    "then connect Telegram.")
+        db.drop_user_wallets(telegram_id)
+    else:
         db.drop_user_wallets(old_id)
     db.move_user(old_id, telegram_id)
     return None
@@ -15584,8 +15621,6 @@ async def app_wallets(user_id: int, query: dict = None) -> dict:
 
 
 async def app_generate(user_id: int, body: dict) -> dict:
-    if user_id < 0 and not db.get_pin(user_id):
-        return {"error": "Set a PIN first. It protects your wallets and recovery phrase."}
     network = str(body.get("network") or "").upper()
     bot = MINI_APP.get("bot")
     if network == "ALL":
@@ -15598,10 +15633,40 @@ async def app_generate(user_id: int, body: dict) -> dict:
 
 
 async def app_me(user_id: int, query: dict = None) -> dict:
+    created = False
+    try:
+        created = await ensure_user_wallets(MINI_APP.get("bot"), user_id)
+    except Exception as e:
+        logger.error(f"Automatic wallet creation failed for {user_id}: {e}")
     code = db.get_currency(user_id)
     return {**pin_status(user_id), "currency": code, "symbol": CURRENCIES[code],
             "alerts": db.get_user_notification_setting(user_id),
-            "wallets": len(db.get_all_wallets(user_id) or [])}
+            "wallets": len(db.get_all_wallets(user_id) or []), "new_wallets": created}
+
+
+async def app_wallets_reset(user_id: int, body: dict) -> dict:
+    """Replace every wallet with a new phrase. Blocked while the wallets hold funds unless `force`
+    (the old keys always stay in retired_wallets)."""
+    if not db.get_pin(user_id):
+        return {"error": "Set a PIN first."}
+    err = await check_pin(user_id, body.get("pin"))
+    if err:
+        return {"error": err, "pin_error": True}
+    if not body.get("force"):
+        wallets = [w for w in (db.get_all_wallets(user_id) or []) if w.get("network") in NETWORKS]
+        results = await asyncio.gather(*(wallet_holdings(w["network"], w["address"], True) for w in wallets),
+                                       return_exceptions=True)
+        if any(isinstance(r, Exception) for r in results):
+            return {"error": "Couldn't check your balances right now. Try again in a minute."}
+        held = sorted({f"{'GRAM' if sym == 'TON' else sym} on {NETWORKS[w['network']]['name']}"
+                       for w, r in zip(wallets, results) for sym, amount, _ in r if amount and amount > 0})
+        if held:
+            return {"error": "Your wallets still hold " + ", ".join(held[:5]) + ". Move them out first.",
+                    "funds": True}
+    await create_phrase_wallets(MINI_APP.get("bot"), user_id, "new")
+    db.set_backup_verified(user_id, False)
+    logger.info(f"User {user_id} reset to new addresses from the app")
+    return {**(await app_me(user_id)), "reset": True}
 
 
 async def app_pin_set(user_id: int, body: dict) -> dict:
@@ -15679,7 +15744,7 @@ for _name, _fn in {
     "send_review": app_send_review, "send_confirm": app_send_confirm, "swap_options": app_swap_options,
     "swap_quote": app_swap_quote, "swap_confirm": app_swap_confirm, "addresses": app_addresses,
     "addressbook": app_addressbook, "pin_set": app_pin_set, "pin_reset": app_pin_reset,
-    "phrase": app_phrase, "backup_verify": app_backup_verify,
+    "phrase": app_phrase, "backup_verify": app_backup_verify, "wallets_reset": app_wallets_reset,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 
@@ -15693,7 +15758,8 @@ async def start_mini_app(application):
         auth = None
         if os.getenv("WEB_ACCOUNTS", "1") != "0":
             import webauth
-            auth = webauth.WebAuth(db.db_path, BOT_TOKEN, link_hook=link_web_account, brand="Vex")
+            auth = webauth.WebAuth(db.db_path, BOT_TOKEN, link_hook=link_web_account, brand="Vex",
+                                   on_verified=lambda uid: ensure_user_wallets(MINI_APP.get("bot"), uid))
             MINI_APP["auth"] = auth
         MINI_APP["runner"] = await miniapp.start(BOT_TOKEN, MiniAppAPI, MINI_APP_HOST, MINI_APP_PORT, auth)
         logger.info(f"Mini App server listening on {MINI_APP_HOST}:{MINI_APP_PORT}")
