@@ -244,6 +244,7 @@ background:radial-gradient(800px 420px at 15% -10%,rgba(110,116,255,.22),transpa
 .alink{display:inline-block;margin:14px 14px 0 0;color:var(--teal);font-size:13px;text-decoration:none;font-weight:600}
 .or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;margin:18px 0 12px}.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
 .tgw{display:flex;justify-content:center;min-height:44px}
+.tgw iframe{color-scheme:light;background:transparent!important;border-radius:14px;overflow:hidden}
 .otp{display:flex;gap:8px;justify-content:center;margin:18px 0 6px}
 .otp input{width:46px;height:58px;border-radius:14px;border:1px solid var(--line2);background:var(--bg2);color:#fff;
 text-align:center;font:800 26px "JetBrains Mono",ui-monospace,monospace;outline:none;transition:.15s;caret-color:var(--accent)}
@@ -543,7 +544,7 @@ async function connectTelegram() {
 }
 let histFilter = "all";
 function setAcct() {
-  const name = WHO && WHO.email ? WHO.email.split("@")[0] : user ? (user.first_name || user.username || "Vex") : "Vex Wallet";
+  const name = me && me.username ? "@" + me.username : WHO && WHO.email ? WHO.email.split("@")[0] : user ? (user.first_name || user.username || "Vex") : "Vex Wallet";
   const sub = WHO && WHO.email ? (WHO.telegram ? "Email · Telegram linked" : "Email account") : user && user.username ? "@" + user.username : "Main wallet";
   document.getElementById("ava").textContent = String(name).slice(0, 1).toUpperCase();
   document.getElementById("acctName").textContent = name; document.getElementById("acctSub").textContent = sub;
@@ -1218,6 +1219,35 @@ function applyPath() {
 }
 addEventListener("popstate", () => { if (!document.getElementById("auth").classList.contains("on")) { closeSheet(); applyPath(); } });
 
+
+function editUsername() {
+  haptic();
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div>
+    <h2 style="font-size:22px">${me && me.username ? "Change username" : "Choose a username"}</h2>
+    <div class="st">It shows on your wallet instead of your name.</div>
+    <div class="pw"><span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--muted);font-weight:700">@</span>
+      <input class="field" id="uname" style="padding-left:30px" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="username" value="${esc((me && me.username) || "")}"></div>
+    <div class="hint" id="uhint" style="text-align:left;margin:8px 2px 0">3–20 letters, numbers or _, starting with a letter.</div>
+    <div class="err" id="uerr"></div>
+    <div class="btns"><button class="btn ghost" onclick="closeSheet()">Cancel</button><button class="btn" id="ugo" onclick="saveUsername()">Save</button></div>`;
+  document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
+  const i = document.getElementById("uname");
+  i.addEventListener("input", () => {
+    i.value = i.value.toLowerCase().replace(/[^a-z0-9_]/g, "");
+    const ok = /^[a-z][a-z0-9_]{2,19}$/.test(i.value);
+    const h = document.getElementById("uhint"); h.textContent = ok ? "@" + i.value + " looks good" : "3–20 letters, numbers or _, starting with a letter.";
+    h.style.color = ok ? "var(--good)" : ""; document.getElementById("uerr").textContent = "";
+  });
+  i.addEventListener("keydown", e => { if (e.key === "Enter") saveUsername(); });
+  setTimeout(() => i.focus(), 250);
+}
+async function saveUsername() {
+  const btn = document.getElementById("ugo"), err = document.getElementById("uerr"); btn.disabled = true;
+  try { me = await post("/api/username", {username: document.getElementById("uname").value}); setAcct(); closeSheet(); toast("Username saved"); if (tab === "more") moreOpen(); }
+  catch (e) { err.textContent = e.message; }
+  btn.disabled = false;
+}
+
 // ---------- onboarding, reset, landing
 let ONB = false;
 function needOnboard() {
@@ -1226,6 +1256,7 @@ function needOnboard() {
   return me.new_wallets || (!me.has_pin && !skipped);
 }
 function afterMe() {
+  setAcct();
   if (needOnboard()) { tab = "onboard"; onboard(); return; }
   if (tab === "balances" && cache["/api/balances"]) renderBalances(cache["/api/balances"], false);
 }
@@ -1344,11 +1375,13 @@ async function moreOpen(section) {
   if (!section) {
     const R = (icon, title, sub, right, fn) => `<button class="srow" onclick="haptic();${fn}"><span class="si">${ic(icon)}</span><span class="t">${title}${sub ? `<small>${sub}</small>` : ""}</span><span class="r">${right || ""}${ic("chev")}</span></button>`;
     const S0 = (icon, title, sub, ctl) => `<div class="srow"><span class="si">${ic(icon)}</span><span class="t">${title}${sub ? `<small>${sub}</small>` : ""}</span>${ctl}</div>`;
-    const name = WHO && WHO.email ? WHO.email : user ? [user.first_name, user.last_name].filter(Boolean).join(" ") || "Vex user" : "Vex user";
+    const name = me.username ? "@" + me.username : WHO && WHO.email ? WHO.email : user ? [user.first_name, user.last_name].filter(Boolean).join(" ") || "Vex user" : "Vex user";
     const subl = WHO && WHO.email ? (WHO.telegram ? "Email account · Telegram connected" : "Email account") : user && user.username ? "@" + user.username + " · Telegram" : "Telegram account";
     const bot = (CFG && CFG.telegram_bot) || "UseVexBot";
     view.innerHTML = `<div class="page-h"><h3 style="margin-left:0">Settings</h3></div>
-      <div class="prof"><div class="ava">${esc(String(name).slice(0, 1).toUpperCase())}</div><div class="grow"><b>${esc(name)}</b><small>${esc(subl)}</small></div></div>
+      <button class="prof" style="width:100%;text-align:left;color:inherit" onclick="editUsername()"><div class="ava">${esc(String(name).replace("@", "").slice(0, 1).toUpperCase())}</div><div class="grow"><b>${esc(name)}</b><small>${esc(subl)}</small></div><span class="pill">${me.username ? "Edit" : "Set username"}</span></button>
+      <div class="section"><span>Profile</span></div><div class="list">
+        ${R("user", "Username", me.username ? "@" + esc(me.username) + " · shown on your wallet" : "Choose a name to show on your wallet", me.username ? "" : '<span class="dot-w"></span> Not set', "editUsername()")}</div>
       <div class="section"><span>Wallet</span></div><div class="list">
         ${R("receive", "Receive", "Deposit addresses and QR codes", "", "go('deposit')")}
         ${R("layers", "My wallets", me.wallets + " network" + (me.wallets === 1 ? "" : "s"), "", "moreOpen('wallets')")}
@@ -1362,7 +1395,7 @@ async function moreOpen(section) {
         ${S0("eye", "Hide balances", "Mask amounts on the home screen", `<button class="switch ${HIDE ? "on" : ""}" onclick="toggleHide();moreOpen()"></button>`)}</div>
       ${accountBox()}
       <div class="section"><span>About</span></div><div class="list">
-        ${R("tg", "Vex on Telegram", "@" + esc(bot), "", `openLink('https://t.me/${esc(bot)}')`)}
+        ${tg ? R("globe", "Vex on the web", esc(location.host), "", `openLink('${esc(location.origin)}')`) : R("tg", "Vex on Telegram", "@" + esc(bot), "", `openLink('https://t.me/${esc(bot)}')`)}
         ${S0("shield", "Security note", "Vex never asks for your PIN or recovery phrase", "")}
         ${S0("info", "Version", "", '<span class="r">Vex Wallet 2.0</span>')}</div>`;
     return;

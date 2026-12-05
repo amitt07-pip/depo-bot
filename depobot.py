@@ -3457,6 +3457,36 @@ class WalletDatabase:
             conn.close()
         return row[0] if row and row[0] in CURRENCIES else "USD"
 
+    def _profile_table(self, conn):
+        conn.execute("CREATE TABLE IF NOT EXISTS user_profiles (user_id INTEGER PRIMARY KEY, "
+                     "username TEXT UNIQUE COLLATE NOCASE, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+
+    def get_username(self, user_id: int):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            self._profile_table(conn)
+            row = conn.execute("SELECT username FROM user_profiles WHERE user_id = ?", (user_id,)).fetchone()
+        finally:
+            conn.close()
+        return row[0] if row else None
+
+    def set_username(self, user_id: int, username: str) -> bool:
+        """False if another account already uses it."""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            self._profile_table(conn)
+            row = conn.execute("SELECT user_id FROM user_profiles WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
+            if row and row[0] != user_id:
+                return False
+            conn.execute("INSERT INTO user_profiles (user_id, username) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE "
+                         "SET username = excluded.username, updated_at = CURRENT_TIMESTAMP", (user_id, username))
+            conn.commit()
+            return True
+        except sqlite3.IntegrityError:
+            return False
+        finally:
+            conn.close()
+
     def set_currency(self, user_id: int, code: str):
         conn = sqlite3.connect(self.db_path)
         conn.execute("INSERT OR IGNORE INTO user_settings (user_id) VALUES (?)", (user_id,))
@@ -7641,6 +7671,9 @@ async def user_avatar(bot, user_id: int):
 
 
 async def build_dashboard(user_id: int, name: str, bot=None):
+    uname = db.get_username(user_id)
+    if uname:
+        name = "@" + uname
     """Caption and dashboard image (PNG bytes, or None if rendering fails) for /start.
     Uses the on-chain balances the deposit monitor keeps in wallet_balances_cache,
     falling back to the internal ledger for wallets it has not scanned yet."""
@@ -15641,7 +15674,24 @@ async def app_me(user_id: int, query: dict = None) -> dict:
     code = db.get_currency(user_id)
     return {**pin_status(user_id), "currency": code, "symbol": CURRENCIES[code],
             "alerts": db.get_user_notification_setting(user_id),
-            "wallets": len(db.get_all_wallets(user_id) or []), "new_wallets": created}
+            "wallets": len(db.get_all_wallets(user_id) or []), "new_wallets": created,
+            "username": db.get_username(user_id)}
+
+
+USERNAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,19}$")
+RESERVED_USERNAMES = {"admin", "administrator", "vex", "vexwallet", "usevexbot", "support", "help", "official",
+                      "system", "root", "team", "staff", "moderator", "mod", "wallet", "security", "telegram"}
+
+
+async def app_username(user_id: int, body: dict) -> dict:
+    name = str(body.get("username") or "").strip().lstrip("@").lower()
+    if not USERNAME_RE.match(name):
+        return {"error": "Use 3–20 letters, numbers or _, starting with a letter."}
+    if name in RESERVED_USERNAMES or name.startswith("vex_") or "admin" in name:
+        return {"error": "That username is reserved. Try another."}
+    if not db.set_username(user_id, name):
+        return {"error": f"@{name} is already taken."}
+    return await app_me(user_id)
 
 
 async def app_wallets_reset(user_id: int, body: dict) -> dict:
@@ -15745,6 +15795,7 @@ for _name, _fn in {
     "swap_quote": app_swap_quote, "swap_confirm": app_swap_confirm, "addresses": app_addresses,
     "addressbook": app_addressbook, "pin_set": app_pin_set, "pin_reset": app_pin_reset,
     "phrase": app_phrase, "backup_verify": app_backup_verify, "wallets_reset": app_wallets_reset,
+    "username": app_username,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 

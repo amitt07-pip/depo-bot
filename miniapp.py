@@ -227,7 +227,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
                        ("send/confirm", "send_confirm"), ("swap/quote", "swap_quote"),
                        ("swap/confirm", "swap_confirm"), ("addressbook", "addressbook"), ("pin/set", "pin_set"),
                        ("pin/reset", "pin_reset"), ("phrase", "phrase"), ("backup/verify", "backup_verify"),
-                       ("wallets/reset", "wallets_reset")):
+                       ("wallets/reset", "wallets_reset"), ("username", "username")):
         if hasattr(api, name):
             app.router.add_post(f"/api/{path}", jpost(getattr(api, name)))
     return app
