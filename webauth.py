@@ -145,8 +145,10 @@ class WebAuth:
 
     # ------------------------------------------------------------------ email
     async def send_email(self, to: str, subject: str, html_body: str) -> bool:
-        key = os.getenv("RESEND_API_KEY", "")
-        sender = os.getenv("MAIL_FROM", "")
+        key = "".join(os.getenv("RESEND_API_KEY", "").split())
+        sender = " ".join(os.getenv("MAIL_FROM", "").split()).strip("\"'")
+        if sender and "@" not in sender:
+            sender = ""
         if not key or not sender:
             logger.warning("Email not sent: set RESEND_API_KEY and MAIL_FROM")
             return False
