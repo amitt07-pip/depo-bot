@@ -55,6 +55,8 @@ def create_app(bot_token: str, api) -> web.Application:
         async def wrapped(request):
             user = user_of(request)
             kwargs = {"fresh": True} if request.query.get("fresh") == "1" else {}
+            if request.query.get("wait") == "1":
+                kwargs["wait"] = True
             data = await fn(user["id"], **kwargs)
             return web.json_response(data, headers={"Cache-Control": "no-store"})
         return wrapped

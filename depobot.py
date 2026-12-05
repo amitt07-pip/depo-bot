@@ -2848,6 +2848,16 @@ class PriceFetcher:
         return prices
 
     @staticmethod
+    def last_prices(assets) -> dict:
+        """Last fetched USD prices at any age, else the fallback table (never hits the network)."""
+        out = {}
+        for asset in set(assets):
+            cached = PriceFetcher._price_cache.get(asset)
+            out[asset] = (Decimal("1.0") if asset in ("USDT", "USDC")
+                          else cached[0] if cached else PriceFetcher.FALLBACK_PRICES.get(asset, Decimal("0")))
+        return out
+
+    @staticmethod
     def change_24h(asset: str):
         """Last fetched 24h price change in percent (None for stablecoins or unknown)."""
         cached = PriceFetcher._change_cache.get(asset)
@@ -2901,6 +2911,13 @@ async def fx_rate(code: str) -> Decimal:
                 _FX_CACHE[c] = (Decimal(str(v)), time.time())
     except Exception as e:
         logger.warning(f"FX rate lookup failed: {e}")
+    hit = _FX_CACHE.get(code)
+    return hit[0] if hit else _FX_FALLBACK[code]
+
+
+def last_fx_rate(code: str) -> Decimal:
+    if code not in CURRENCIES or code == "USD":
+        return Decimal("1")
     hit = _FX_CACHE.get(code)
     return hit[0] if hit else _FX_FALLBACK[code]
 
@@ -7422,6 +7439,43 @@ async def wallet_holdings(network: str, address: str, fresh: bool = False) -> li
             return hit[1]
         raise
     return result if complete or not hit else hit[1]
+
+
+def cached_holdings(network: str, address: str, refresh: bool = True):
+    """Last known holdings at any age (None if never fetched); starts a background refresh when stale."""
+    key = (network, address)
+    hit = _HOLDINGS_CACHE.get(key)
+    if hit is None:
+        return None, False
+    stale = time.time() - hit[0] >= HOLDINGS_TTL
+    if stale and refresh and key not in _HOLDINGS_INFLIGHT:
+        task = asyncio.ensure_future(wallet_holdings(network, address))
+        BACKGROUND_TASKS.add(task)
+        task.add_done_callback(lambda t: (BACKGROUND_TASKS.discard(t), t.cancelled() or t.exception()))
+    return hit[1], stale
+
+
+def warm_user_holdings(user_id: int):
+    """Start loading a user's balances in the background so the next screen opens instantly."""
+    for w in db.get_all_wallets(user_id) or []:
+        if w.get("network") in NETWORKS:
+            if cached_holdings(w["network"], w["address"])[0] is None:
+                key = (w["network"], w["address"])
+                if key not in _HOLDINGS_INFLIGHT:
+                    task = asyncio.ensure_future(wallet_holdings(*key))
+                    BACKGROUND_TASKS.add(task)
+                    task.add_done_callback(lambda t: (BACKGROUND_TASKS.discard(t), t.cancelled() or t.exception()))
+
+
+async def within(coro, seconds: float, fallback):
+    """Await `coro` for up to `seconds`; on timeout let it finish in the background and return `fallback`."""
+    task = asyncio.ensure_future(coro)
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), seconds)
+    except asyncio.TimeoutError:
+        BACKGROUND_TASKS.add(task)
+        task.add_done_callback(lambda t: (BACKGROUND_TASKS.discard(t), t.cancelled() or t.exception()))
+        return fallback() if callable(fallback) else fallback
 
 
 def forget_holdings(wallets, network: str = None):
@@ -14742,11 +14796,23 @@ class MiniAppAPI:
         return is_authorized(user_id)
 
     @staticmethod
-    async def balances(user_id: int, fresh: bool = False) -> dict:
+    async def balances(user_id: int, fresh: bool = False, wait: bool = False) -> dict:
+        """Opens instantly from cached balances (`stale` set while a refresh runs in the background);
+        `wait` waits for that refresh, `fresh` forces a live lookup."""
         wallets = [w for w in (db.get_all_wallets(user_id) or []) if w.get("network") in NETWORKS]
-        results = await asyncio.gather(
-            *(wallet_holdings(w["network"], w["address"], fresh) for w in wallets), return_exceptions=True
-        )
+        quick = not fresh and not wait
+        stale_any = False
+
+        async def one(w):
+            nonlocal stale_any
+            if quick:
+                held, stale = cached_holdings(w["network"], w["address"])
+                if held is not None:
+                    stale_any = stale_any or stale
+                    return held
+            return await wallet_holdings(w["network"], w["address"], fresh)
+
+        results = await asyncio.gather(*(one(w) for w in wallets), return_exceptions=True)
         rows = []
         for w, res in zip(wallets, results):
             if isinstance(res, Exception):
@@ -14755,8 +14821,14 @@ class MiniAppAPI:
                 if amount and amount > 0:
                     rows.append((w["network"], sym, Decimal(str(amount)), value))
         need = sorted({sym for _, sym, _, value in rows if value is None})
-        prices = await PriceFetcher.get_prices(need) if need else {}
-        code, symbol, rate = await user_money(user_id)
+        code = db.get_currency(user_id)
+        symbol = CURRENCIES[code]
+        budget = 1.5 if quick else 6
+        prices, rate = await asyncio.gather(
+            within(PriceFetcher.get_prices(need), budget, lambda: PriceFetcher.last_prices(need)) if need
+            else asyncio.sleep(0, {}),
+            within(fx_rate(code), budget, lambda: last_fx_rate(code)),
+        )
         holdings, total = [], Decimal(0)
         for net, sym, amount, value in rows:
             value = Decimal(str(value)) if value is not None else amount * Decimal(str(prices.get(sym, 0) or 0))
@@ -14770,7 +14842,7 @@ class MiniAppAPI:
                              "native": _mini_asset(sym) == _mini_asset(info["network_symbol"])})
         holdings.sort(key=lambda h: Decimal(h["value"]), reverse=True)
         data = {"total": f"{total:.2f}", "currency": code, "symbol": symbol, "wallets": len(wallets),
-                "holdings": holdings, "updated": ist_clock()}
+                "holdings": holdings, "updated": ist_clock(), "stale": stale_any}
         return data
 
     @staticmethod
@@ -15643,6 +15715,7 @@ async def app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private":
         await update.message.reply_text("Open me in a private chat to use the Vex app.")
         return
+    warm_user_holdings(user.id)
     await update.message.reply_text(
         "Your balances, deposit addresses and history in one place.",
         reply_markup=InlineKeyboardMarkup(

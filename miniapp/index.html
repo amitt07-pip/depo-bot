@@ -74,6 +74,7 @@ padding:6px;border-radius:20px;background:rgba(14,17,36,.85);backdrop-filter:blu
 .tab b{font-size:18px}.tab.on{background:rgba(139,92,246,.22);color:#fff}
 .skel{height:64px;border-radius:16px;background:linear-gradient(90deg,var(--panel),rgba(255,255,255,.09),var(--panel));background-size:200% 100%;animation:sh 1.2s infinite}
 @keyframes sh{to{background-position:-200% 0}}
+.spin{display:inline-block;width:9px;height:9px;margin-right:5px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rot .8s linear infinite;vertical-align:-1px}@keyframes rot{to{transform:rotate(360deg)}}
 .toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:#1f2547;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;z-index:20}
 .toast.show{opacity:1}
 .shade{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:.2s;z-index:10}
@@ -200,17 +201,37 @@ async function nextCurrency() {
   try {
     const r = await fetch("/api/settings", {method: "POST", headers: {"X-Init-Data": initData, "Content-Type": "application/json"}, body: JSON.stringify({currency: code})});
     if (!r.ok) throw new Error();
-    delete cache["/api/balances"]; toast("Showing " + code);
+    dropBal(); toast("Showing " + code);
     if (tab === "balances") balances(); else document.getElementById("cur").textContent = code;
   } catch (e) { toast("Couldn't change currency"); }
 }
 
+const BAL_KEY = "vex_bal_" + (user ? user.id : "0");
+function savedBalances() { try { return JSON.parse(localStorage.getItem(BAL_KEY) || "null"); } catch (e) { return null; } }
+let balSeq = 0;
 async function balances(force) {
-  if (!cache["/api/balances"] || force) view.innerHTML = skeleton(4);
+  const seq = ++balSeq;
+  const shown = cache["/api/balances"] || (!force && savedBalances());
+  if (shown) { setCurrency(shown); if (tab === "balances") renderBalances(shown, true); }
+  else view.innerHTML = skeleton(4);
   try {
-    const d = await api(force ? "/api/balances?fresh=1" : "/api/balances", force);
+    let d = await api(force ? "/api/balances?fresh=1" : "/api/balances", true);
+    if (seq !== balSeq) return;
+    if (d.stale) { if (tab === "balances") renderBalances(d, true); d = await api("/api/balances?wait=1", true); if (seq !== balSeq) return; }
     cache["/api/balances"] = d; setCurrency(d);
-    if (tab !== "balances") return;
+    try { localStorage.setItem(BAL_KEY, JSON.stringify(d)); } catch (e) {}
+    if (tab === "balances") renderBalances(d, false);
+    prefetch();
+  } catch (e) { if (!shown) fail(e); else if (tab === "balances") renderBalances(shown, false); }
+}
+function dropBal() { delete cache["/api/balances"]; try { localStorage.removeItem(BAL_KEY); } catch (e) {} }
+let prefetched = false;
+function prefetch() {
+  if (prefetched) return; prefetched = true;
+  ["/api/deposit", "/api/history"].forEach(p => { if (!cache[p]) api(p).catch(() => {}); });
+}
+function renderBalances(d, updating) {
+  {
     let before = 0;
     d.holdings.forEach(h => { const v = Number(h.value); before += h.change_24h == null ? v : v / (1 + h.change_24h / 100); });
     const diff = Number(d.total) - before, chg = before > 0 ? diff / before * 100 : 0;
@@ -225,7 +246,7 @@ async function balances(force) {
     view.innerHTML = securityBanner() + `
       <div class="hero" style="margin-top:${securityBanner() ? 14 : 0}px"><small>Total balance</small><h1>${money(d.total)}</h1>
         <div class="chg ${diff >= 0 ? "pos" : "neg"}">${diff >= 0 ? "+" : "−"}${money(Math.abs(diff))} (${pct(chg)}) · 24h</div>
-        <div class="row"><span>${d.wallets} network${d.wallets === 1 ? "" : "s"}</span><span>${d.holdings.length} asset${d.holdings.length === 1 ? "" : "s"}</span><span>Updated ${esc(d.updated)}</span></div></div>
+        <div class="row"><span>${d.wallets} network${d.wallets === 1 ? "" : "s"}</span><span>${d.holdings.length} asset${d.holdings.length === 1 ? "" : "s"}</span><span>${updating ? '<i class="spin"></i>Updating…' : "Updated " + esc(d.updated)}</span></div></div>
       <div class="acts">
         <button class="act" onclick="go('deposit')"><b>↓</b>Receive</button>
         <button class="act" onclick="go('send')"><b>↑</b>Send</button>
@@ -233,7 +254,7 @@ async function balances(force) {
         <button class="act" onclick="go('history')"><b>≡</b>History</button></div>
       <div class="section"><span>Assets</span><a href="#" onclick="haptic();balances(true);return false">Refresh</a></div>
       <div class="list">${rows || `<div class="empty">${d.wallets ? "No funds yet. Tap Receive to deposit." : "No wallets yet. Open the bot and tap New Wallet."}</div>`}</div>`;
-  } catch (e) { fail(e); }
+  }
 }
 
 const TOKEN_ORDER = ["USDT", "USDC", "BTC", "ETH", "BNB", "SOL", "TRX", "GRAM", "LTC", "MATIC", "POL"];
@@ -559,7 +580,7 @@ async function sendConfirm() {
   try {
     const r = await withPin("Confirm send", pin => { btn.disabled = true; btn.textContent = "Sending…"; return post("/api/send/confirm", {...sendBody(), amount: S.review.amount, pin}); });
     if (!r) { btn.disabled = false; btn.textContent = "Confirm & Send"; return; }
-    S.result = r; S.step = "done"; delete cache["/api/balances"]; delete cache["/api/history"]; send();
+    S.result = r; S.step = "done"; dropBal(); delete cache["/api/history"]; send();
   } catch (e) { btn.disabled = false; btn.textContent = "Confirm & Send"; document.getElementById("serr").textContent = e.message; }
 }
 
@@ -642,7 +663,7 @@ async function swapConfirm() {
   try {
     const r = await withPin(`Swap ${W.amount} ${W.from.symbol}`, pin => { btn.disabled = true; btn.textContent = "Swapping…"; return post("/api/swap/confirm", {...body, pin}); });
     if (!r) { btn.disabled = false; btn.textContent = "Swap"; return; }
-    W.result = r; W.step = "done"; delete cache["/api/balances"]; delete cache["/api/history"]; swap();
+    W.result = r; W.step = "done"; dropBal(); delete cache["/api/history"]; swap();
   } catch (e) { btn.disabled = false; btn.textContent = "Swap"; err.textContent = e.message; }
 }
 
@@ -706,7 +727,7 @@ async function moreOpen(section) {
       <div class="err" id="berr"></div><button class="btn full" onclick="bookAdd()">Save</button>`);
   }
 }
-async function setPref(p) { haptic(); try { me = await post("/api/settings", p); setCurrency(me); delete cache["/api/balances"]; moreOpen(); } catch (e) { toast(e.message); } }
+async function setPref(p) { haptic(); try { me = await post("/api/settings", p); setCurrency(me); dropBal(); moreOpen(); } catch (e) { toast(e.message); } }
 async function genWallet(net) { haptic(); toast("Creating…"); try { await post("/api/wallets/generate", {network: net}); delete cache["/api/deposit"]; moreOpen("wallets"); } catch (e) { toast(e.message); } }
 async function bookDel(i) { haptic(); try { await post("/api/addressbook", {action: "delete", id: _ab[i].id}); moreOpen("book"); } catch (e) { toast(e.message); } }
 async function bookAdd() {
@@ -777,7 +798,7 @@ addEventListener("touchend", () => {
 });
 
 if (!initData) view.innerHTML = '<div class="empty">Open this app from the Vex bot in Telegram.</div>';
-else loadMe().catch(() => {}).then(() => balances());
+else { balances(); loadMe().then(() => { if (tab === "balances" && cache["/api/balances"]) renderBalances(cache["/api/balances"], false); }).catch(() => {}); }
 </script>
 </body>
 </html>
