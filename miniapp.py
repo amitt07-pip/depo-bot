@@ -91,6 +91,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     _FILES = {"/og.png": (_BRAND, "og.png"), "/favicon.png": (_BRAND, "icon.png"),
               "/apple-touch-icon.png": (_BRAND, "icon-180.png"), "/icon-512.png": (_BRAND, "icon-512.png"),
               "/brand/icon.png": (_BRAND, "icon.png"),
+              "/demo.mp4": (_BRAND, "demo.mp4"), "/demo.jpg": (_BRAND, "demo.jpg"),
               "/fonts/Inter.ttf": (os.path.join(_HERE, "assets", "fonts"), "Inter.ttf"),
               "/fonts/JetBrainsMono.ttf": (os.path.join(_HERE, "assets", "fonts"), "JetBrainsMono.ttf")}
 
@@ -214,6 +215,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     for path in _FILES:
         app.router.add_get(path, static_file)
     app.router.add_get("/manifest.webmanifest", manifest)
+    app.router.add_get(r"/{page:(send|swap|activity|receive|settings|token|login|signup)(/[^?#]*)?}", index)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))

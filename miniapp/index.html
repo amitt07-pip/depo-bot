@@ -291,6 +291,8 @@ text-align:center;font:800 26px "JetBrains Mono",ui-monospace,monospace;outline:
 .lcta{display:flex;gap:10px;flex-wrap:wrap}.lcta .btn{padding:14px 22px}
 .ltrust{display:flex;gap:16px;flex-wrap:wrap;margin-top:18px;color:var(--muted);font-size:13px}
 .ltrust span{display:flex;align-items:center;gap:6px}.ltrust svg.i{width:16px;height:16px;color:var(--good)}
+.demo{justify-self:center;width:100%;max-width:640px;border-radius:24px;overflow:hidden;aspect-ratio:16/9;background:#0b0d12;border:1px solid var(--line2);box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.demo video{width:100%;height:100%;display:block;object-fit:cover}
 .mock{background:var(--card);border:1px solid var(--line2);border-radius:28px;padding:20px;box-shadow:0 30px 80px rgba(0,0,0,.5),0 0 0 8px rgba(255,255,255,.02);max-width:360px;width:100%;justify-self:center}
 .mock small{color:var(--muted);font-size:12px}.mock .mv{font-size:32px;font-weight:800;letter-spacing:-.8px;margin:4px 0 8px}
 .mock .item{padding:11px 0}.mock .list{background:transparent;border:0;margin-top:14px}
@@ -308,7 +310,7 @@ text-align:center;font:800 26px "JetBrains Mono",ui-monospace,monospace;outline:
 .lcopy{color:var(--dim);font-size:12px;text-align:center;margin-top:26px}
 .aback{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:13px;font-weight:600;text-decoration:none;margin-bottom:10px}
 .aback svg.i{width:16px;height:16px}
-@media(min-width:900px){.lhero{grid-template-columns:1.15fr .85fr;padding:56px 0 20px}.lhero h1{font-size:58px}.fgrid{grid-template-columns:repeat(3,1fr)}.hsteps{grid-template-columns:repeat(3,1fr)}}
+@media(min-width:900px){.lhero{grid-template-columns:.9fr 1.1fr;padding:56px 0 20px}.lhero h1{font-size:58px}.fgrid{grid-template-columns:repeat(3,1fr)}.hsteps{grid-template-columns:repeat(3,1fr)}}
 /* desktop */
 @media(min-width:960px){
 body{padding:0 32px 48px 280px}
@@ -401,6 +403,7 @@ const A = {mode: "login", email: ""};
 async function showAuth(mode) {
   if (mode) A.mode = mode;
   const ael = document.getElementById("auth"); ael.classList.add("on"); ael.scrollTop = 0;
+  if (mode && ["/", "/login", "/signup"].includes(location.pathname)) setPath("/" + mode, true);
   if (!CFG) { try { CFG = await (await fetch("/api/auth/config", {headers: hdrs()})).json(); } catch (e) { CFG = {}; } }
   renderAuth();
 }
@@ -430,7 +433,7 @@ function renderAuth() {
     body = `<h3>Forgot password</h3><p class="hint">We'll email you a code to set a new one.</p>${field("aemail", "email", "Email", "email")}
       <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">Send code</button>${back}`;
   }
-  el.innerHTML = `<div class="abox"><a href="#" class="aback" onclick="showLanding();return false">${ic("back")} Back</a>${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
+  el.innerHTML = `<div class="abox"><a href="#" class="aback" onclick="if (['/login','/signup'].includes(location.pathname)) setPath('/', true); showLanding();return false">${ic("back")} Back</a>${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
   if (document.getElementById("otp")) { setupOtp(m === "verify"); resendTick(); }
   const np = document.querySelector('input[autocomplete="new-password"]'); if (np) np.addEventListener("input", () => pwMeter(np.value));
   const e = document.getElementById("aemail"); if (e) e.value = A.email;
@@ -620,6 +623,8 @@ function unitOf(h) { return Number(h.amount) ? h.value / h.amount : 0; }
 function fmtAmt(a) { const n = Number(a); if (!isFinite(n)) return esc(a); return n.toLocaleString("en-US", {maximumFractionDigits: n >= 1000 ? 2 : n >= 1 ? 4 : 6}); }
 function homeTab(k) { haptic(); homeSeg = k; const d = cache["/api/balances"] || savedBalances(); if (d) renderBalances(d, false); }
 function renderBalances(d, updating) {
+  if (assetView) return;
+  setPath("/", true);
   let before = 0;
   d.holdings.forEach(h => { const v = Number(h.value); before += h.change_24h == null ? v : v / (1 + h.change_24h / 100); });
   const diff = Number(d.total) - before, chg = before > 0 ? diff / before * 100 : 0;
@@ -640,6 +645,10 @@ function renderBalances(d, updating) {
       <button class="${homeSeg === "activity" ? "on" : ""}" onclick="homeTab('activity')">Activity</button></div>
     <div id="homeList">${homeSeg === "tokens" ? tokenRows(d) : '<div class="list">' + skeleton(3) + "</div>"}</div>`;
   if (homeSeg === "activity") homeActivity();
+  if (pendingToken) {
+    const i = _hold.findIndex(h => h.network === pendingToken[0] && h.symbol.toUpperCase() === pendingToken[1]);
+    if (i >= 0) { pendingToken = null; assetOpen(i); } else if (!updating) pendingToken = null;
+  }
 }
 function tokenRows(d) {
   const rows = _hold.map((h, i) => {
@@ -662,8 +671,9 @@ async function homeActivity() {
   } catch (e) {}
 }
 function assetOpen(i) {
-  const h = _hold[i]; if (!h) return; haptic(); window._asset = h; window._aaddr = "";
-  setBack(() => { setBack(null); renderBalances(cache["/api/balances"] || savedBalances(), false); scrollTo(0, 0); });
+  const h = _hold[i]; if (!h) return; haptic(); window._asset = h; window._aaddr = ""; assetView = true;
+  setPath(`/token/${encodeURIComponent(h.network)}/${encodeURIComponent(h.symbol)}`);
+  setBack(() => { setBack(null); assetView = false; renderBalances(cache["/api/balances"] || savedBalances(), false); scrollTo(0, 0); });
   const unit = unitOf(h), c = h.change_24h;
   view.innerHTML = `<div class="page-h"><a href="#" onclick="goBack();return false">${ic("back")}</a><h3>${esc(h.symbol)}</h3><span class="tag">${esc(h.network_name)}</span></div>
     <div class="ahead">${logo(h.symbol, h.native ? null : h.network_symbol)}
@@ -711,7 +721,7 @@ async function assetGo(t) {
 const TOKEN_ORDER = ["USDT", "USDC", "BTC", "ETH", "BNB", "SOL", "TRX", "GRAM", "LTC", "MATIC", "POL"];
 let depTok = null, depQuery = "";
 function depBack() { haptic(); if (depNet) depNet = null; else depTok = null; deposit(); }
-function syncBack() { setBack(depTok || depNet ? depBack : () => go("more")); }
+function syncBack() { setBack(depTok || depNet ? depBack : () => go("more")); if (tab === "deposit") setPath(depPath(), true); }
 
 function tokenIndex(wallets) {
   const map = {};
@@ -794,7 +804,7 @@ function dayLabel(iso) {
   if (k(d) === k(new Date(Date.now() - 864e5))) return "Yesterday";
   return d.toLocaleDateString("en-IN", {...IST, day: "numeric", month: "long", year: "numeric"});
 }
-async function history(force) {
+async function historyView(force) {
   if (!cache["/api/history"] || force) view.innerHTML = `<div class="page-h"><h3 style="margin-left:0">Activity</h3></div><div class="list">${skeleton(5)}</div>`;
   try {
     const d = await api("/api/history", force);
@@ -809,8 +819,8 @@ async function history(force) {
     });
     if (last !== null) html += "</div>";
     const seg = [["all", "All"], ["in", "Received"], ["out", "Sent"], ["swap", "Swaps"]].map(([k, l]) =>
-      `<button class="${histFilter === k ? "on" : ""}" onclick="haptic();histFilter='${k}';history()">${l}</button>`).join("");
-    view.innerHTML = `<div class="page-h"><h3 style="margin-left:0">Activity</h3><a href="#" aria-label="Refresh" onclick="haptic();history(true);return false">${ic("refresh")}</a></div>
+      `<button class="${histFilter === k ? "on" : ""}" onclick="haptic();histFilter='${k}';historyView()">${l}</button>`).join("");
+    view.innerHTML = `<div class="page-h"><h3 style="margin-left:0">Activity</h3><a href="#" aria-label="Refresh" onclick="haptic();historyView(true);return false">${ic("refresh")}</a></div>
       <div class="seg" style="margin-top:0">${seg}</div>${html || '<div class="list"><div class="empty">No transactions yet.</div></div>'}`;
   } catch (e) { fail(e); }
 }
@@ -1180,6 +1190,34 @@ async function swapConfirm() {
 }
 
 
+
+// ---------- URL per screen
+const ROUTES = {balances: "/", send: "/send", swap: "/swap", deposit: "/receive", history: "/activity", more: "/settings"};
+let routing = false, assetView = false, pendingToken = null;
+function setPath(p, replace) {
+  if (routing) return;
+  p = p || "/";
+  if (location.pathname === p) return;
+  try { window.history[replace ? "replaceState" : "pushState"]({}, "", p + location.hash); } catch (e) {}
+}
+function depPath() { return "/receive" + (depTok ? "/" + encodeURIComponent(depTok) : "") + (depTok && depNet ? "/" + encodeURIComponent(depNet) : ""); }
+function applyPath() {
+  const seg = location.pathname.split("/").filter(Boolean).map(x => { try { return decodeURIComponent(x); } catch (e) { return x; } });
+  routing = true;
+  try {
+    switch ((seg[0] || "").toLowerCase()) {
+      case "send": go("send"); break;
+      case "swap": go("swap"); break;
+      case "receive": tab = ""; depPreset = seg[1] ? [seg[1].toUpperCase(), seg[2] ? seg[2].toUpperCase() : null] : null; go("deposit"); break;
+      case "activity": go("history"); break;
+      case "settings": tab = ""; go("more"); if (seg[1]) moreOpen(seg[1]); break;
+      case "token": pendingToken = [String(seg[1] || "").toUpperCase(), String(seg[2] || "").toUpperCase()]; go("balances"); break;
+      default: go("balances"); routing = false; setPath("/", true);
+    }
+  } finally { routing = false; }
+}
+addEventListener("popstate", () => { if (!document.getElementById("auth").classList.contains("on")) { closeSheet(); applyPath(); } });
+
 // ---------- onboarding, reset, landing
 let ONB = false;
 function needOnboard() {
@@ -1276,8 +1314,7 @@ function showLanding() {
       <p>Hold, send, receive and swap your crypto in one wallet, right inside Telegram or here on the web. Your keys come from a recovery phrase only you hold.</p>
       <div class="lcta"><button class="btn" onclick="showAuth('signup')">Create a free wallet</button><button class="btn ghost" onclick="showAuth('login')">I have an account</button></div>
       <div class="ltrust"><span>${ic("check")} No fees to open</span><span>${ic("check")} PIN-protected</span><span>${ic("check")} Works with Telegram</span></div></div>
-      <div class="mock"><small>Total balance</small><div class="mv">$12,480.55</div><span class="hchg pos">+$214.20 (+1.75%) <span>24h</span></span>
-        <div class="list">${mrow("USDT", "Tether", "$6,200.00", "6,200 USDT")}${mrow("BTC", "Bitcoin", "$3,915.40", "0.041 BTC")}${mrow("GRAM", "GRAM (prev. TON)", "$1,420.15", "458 GRAM")}${mrow("SOL", "Solana", "$945.00", "6.3 SOL")}</div></div></section>
+      <div class="demo"><video src="/demo.mp4" poster="/demo.jpg" autoplay muted loop playsinline preload="auto" aria-label="Vex Wallet app preview"></video></div></section>
     <section class="lsec"><h2>Everything you need in one wallet</h2><p>Built for everyday crypto: fast to use, clear about every fee, and safe by default.</p>
       <div class="fgrid">
         ${F("wallet", "All your crypto together", "Stablecoins, Bitcoin, Ethereum, GRAM and more in one place, with live prices and 24h changes.")}
@@ -1301,6 +1338,7 @@ function showLanding() {
 async function more() { moreOpen(); }
 async function moreOpen(section) {
   setBack(null);
+  if (tab === "more") setPath(section ? "/settings/" + section : "/settings");
   try { await loadMe(true); } catch (e) { fail(e); return; }
   if (tab !== "more") return;
   if (!section) {
@@ -1419,9 +1457,10 @@ function go(t) {
   if (t === "deposit" && tab !== "deposit") { depTok = depNet = null; depQuery = ""; if (depPreset) { [depTok, depNet] = depPreset; depPreset = null; } }
   scrollTo(0, 0);
   if (t === "send" && tab !== "send" && S.step === "done") sendReset();
-  tab = t; haptic(); closeSheet(); setBack(null); if (t !== "more") ONB = false;
+  tab = t; haptic(); closeSheet(); setBack(null); if (t !== "more") ONB = false; assetView = false;
+  if (t !== "deposit") setPath(ROUTES[t]);
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ({balances, deposit, history, send, swap, more})[t]();
+  ({balances, deposit, history: historyView, send, swap, more})[t]();
 }
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => go(b.dataset.tab));
 
@@ -1430,7 +1469,7 @@ const ptr = document.getElementById("ptr");
 addEventListener("touchstart", e => { pullY = scrollY <= 0 ? e.touches[0].clientY : null; }, {passive: true});
 addEventListener("touchmove", e => { if (pullY !== null) ptr.classList.toggle("on", e.touches[0].clientY - pullY > 70); }, {passive: true});
 addEventListener("touchend", () => {
-  if (ptr.classList.contains("on")) { ptr.classList.remove("on"); haptic("medium"); if (tab === "balances") balances(true); else if (tab === "history") history(true); else if (tab === "deposit") { delete cache["/api/deposit"]; deposit(); } }
+  if (ptr.classList.contains("on")) { ptr.classList.remove("on"); haptic("medium"); if (tab === "balances") balances(true); else if (tab === "history") historyView(true); else if (tab === "deposit") { delete cache["/api/deposit"]; deposit(); } }
   pullY = null;
 });
 
@@ -1438,12 +1477,12 @@ function startWeb() {
   fetch("/api/auth/whoami", {headers: hdrs()}).then(r => r.ok ? r.json() : Promise.reject()).then(w => {
     WHO = w; BAL_KEY = "vex_bal_" + w.user_id; setAcct();
     document.getElementById("who").textContent = w.email ? w.email.split("@")[0] : "Telegram";
-    balances(); loadMe().then(afterMe).catch(() => {});
-  }).catch(() => showLanding());
+    applyPath(); loadMe().then(afterMe).catch(() => {});
+  }).catch(() => { const m = location.pathname.slice(1); m === "login" || m === "signup" ? showAuth(m) : showLanding(); });
 }
 setAcct();
 if (!initData) startWeb();
-else { balances(); loadMe().then(afterMe).catch(() => {}); }
+else { applyPath(); loadMe().then(afterMe).catch(() => {}); }
 </script>
 </body>
 </html>
