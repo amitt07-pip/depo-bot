@@ -82,9 +82,25 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
         proto = request.headers.get("X-Forwarded-Proto") or request.scheme
         return f"{'https' if proto == 'https' else proto}://{request.host}"
 
+    def _asset_ver(name):
+        path = os.path.join(_HERE, "assets", "brand", name)
+        try:
+            st = os.stat(path)
+        except OSError:
+            return "0"
+        key = (path, st.st_mtime_ns, st.st_size)
+        if _VER.get(name, (None,))[0] != key:
+            with open(path, "rb") as f:
+                _VER[name] = (key, hashlib.sha1(f.read()).hexdigest()[:10])
+        return _VER[name][1]
+
+    _VER = {}
+
     async def index(request):
         with open(os.path.join(_STATIC, "index.html"), encoding="utf-8") as f:
             page = f.read().replace("__ORIGIN__", origin(request))
+        for name in ("demo.mp4", "demo.jpg"):
+            page = page.replace(f'"/{name}"', f'"/{name}?v={_asset_ver(name)}"')
         return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-cache"})
 
     _BRAND = os.path.join(_HERE, "assets", "brand")
