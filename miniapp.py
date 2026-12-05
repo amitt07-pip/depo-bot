@@ -78,9 +78,34 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             return web.json_response(data, headers={"Cache-Control": "no-store"})
         return wrapped
 
+    def origin(request):
+        proto = request.headers.get("X-Forwarded-Proto") or request.scheme
+        return f"{'https' if proto == 'https' else proto}://{request.host}"
+
     async def index(request):
-        return web.FileResponse(os.path.join(_STATIC, "index.html"),
-                                headers={"Cache-Control": "no-cache"})
+        with open(os.path.join(_STATIC, "index.html"), encoding="utf-8") as f:
+            page = f.read().replace("__ORIGIN__", origin(request))
+        return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    _BRAND = os.path.join(_HERE, "assets", "brand")
+    _FILES = {"/og.png": (_BRAND, "og.png"), "/favicon.png": (_BRAND, "icon.png"),
+              "/apple-touch-icon.png": (_BRAND, "icon-180.png"), "/icon-512.png": (_BRAND, "icon-512.png"),
+              "/brand/icon.png": (_BRAND, "icon.png"),
+              "/fonts/Inter.ttf": (os.path.join(_HERE, "assets", "fonts"), "Inter.ttf"),
+              "/fonts/JetBrainsMono.ttf": (os.path.join(_HERE, "assets", "fonts"), "JetBrainsMono.ttf")}
+
+    async def static_file(request):
+        folder, name = _FILES[request.path]
+        return web.FileResponse(os.path.join(folder, name), headers={"Cache-Control": "public, max-age=86400"})
+
+    async def manifest(request):
+        return web.json_response({
+            "name": "Vex Wallet", "short_name": "Vex", "start_url": "/", "display": "standalone",
+            "background_color": "#0b0d12", "theme_color": "#0b0d12",
+            "description": "Multi-chain crypto wallet for Telegram and the web.",
+            "icons": [{"src": "/favicon.png", "sizes": "192x192", "type": "image/png"},
+                      {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]},
+            content_type="application/manifest+json", headers={"Cache-Control": "public, max-age=86400"})
 
     async def logo(request):
         sym = request.match_info["sym"].upper()
@@ -89,10 +114,6 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
         if not name.replace("_", "").isalnum() or not os.path.exists(path):
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
-
-    async def brand_icon(request):
-        return web.FileResponse(os.path.join(os.path.dirname(_TOKENS), "brand", "icon.png"),
-                                headers={"Cache-Control": "public, max-age=86400"})
 
     @web.middleware
     async def security_headers(request, handler):
@@ -190,7 +211,9 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             app.router.add_post(f"/api/auth/{name.replace('telegram_login', 'telegram')}", auth_post(name, cookie))
     app.router.add_get("/", index)
     app.router.add_get("/logo/{sym}.png", logo)
-    app.router.add_get("/brand/icon.png", brand_icon)
+    for path in _FILES:
+        app.router.add_get(path, static_file)
+    app.router.add_get("/manifest.webmanifest", manifest)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))
