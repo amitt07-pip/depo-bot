@@ -130,6 +130,19 @@ textarea.field{resize:none;min-height:70px;font-family:"JetBrains Mono",ui-monos
 .pinpad .x{position:absolute;top:18px;right:18px;border:0;background:transparent;color:var(--muted);font-size:26px}
 .tabs{grid-template-columns:repeat(5,1fr)}
 .tab{font-size:11px}
+.auth{position:fixed;inset:0;z-index:40;display:none;overflow:auto;padding:24px 16px;
+background:radial-gradient(900px 420px at 10% -10%,rgba(139,92,246,.32),transparent 60%),radial-gradient(700px 420px at 110% 10%,rgba(45,212,191,.2),transparent 60%),linear-gradient(180deg,#130f2a,#0a0d1a)}
+.auth.on{display:block}
+.abox{max-width:400px;margin:6vh auto 0;background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:26px 22px;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+.abox h3{margin:14px 0 4px}.abox .hint{margin-bottom:14px}.brand.big{font-size:22px;justify-content:center}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:rgba(0,0,0,.25);padding:4px;border-radius:14px;margin:4px 0 16px}
+.seg button{border:0;background:transparent;color:var(--muted);padding:10px;border-radius:10px;font-weight:700}
+.seg button.on{background:rgba(139,92,246,.32);color:#fff}
+.alink{display:inline-block;margin:14px 14px 0 0;color:var(--teal);font-size:13px;text-decoration:none}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;margin:18px 0 12px}.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+.tgw{display:flex;justify-content:center;min-height:44px}
+.code{text-align:center;font-size:24px;letter-spacing:10px;font-weight:800}
+@media(min-width:620px){body{max-width:520px;margin:0 auto}.tabs{left:calc(50% - 248px);right:calc(50% - 248px)}.sheet{max-width:520px;margin:0 auto}}
 </style>
 </head>
 <body>
@@ -153,8 +166,9 @@ textarea.field{resize:none;min-height:70px;font-family:"JetBrains Mono",ui-monos
 <div class="shade" id="shade" onclick="closeSheet()"></div>
 <div class="sheet" id="sheet"></div>
 <div class="toast" id="toast"></div>
+<div class="auth" id="auth"></div>
 <script>
-const tg = window.Telegram && Telegram.WebApp;
+const tg = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
 if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor("#130f2a"); tg.setBackgroundColor("#0a0d1a"); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {} }
 const initData = tg ? tg.initData : "";
 const user = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
@@ -162,6 +176,91 @@ document.getElementById("who").textContent = user ? (user.username ? "@" + user.
 const view = document.getElementById("view");
 const CURRENCIES = ["USD", "INR", "EUR"];
 const cache = {};
+let CFG = null, WHO = null;
+function hdrs(json) { const h = {"X-Vex": "1"}; if (initData) h["X-Init-Data"] = initData; if (json) h["Content-Type"] = "application/json"; return h; }
+function authFail(r) { if (r.status === 401 && !tg) showAuth(); }
+async function apost(path, body) {
+  const r = await fetch(path, {method: "POST", headers: hdrs(true), body: JSON.stringify(body || {})});
+  const d = await r.json().catch(() => ({error: "Server error"}));
+  if (!r.ok || d.error) throw new Error(d.error || "Request failed");
+  return d;
+}
+const A = {mode: "login", email: ""};
+async function showAuth(mode) {
+  if (mode) A.mode = mode;
+  document.getElementById("auth").classList.add("on");
+  if (!CFG) { try { CFG = await (await fetch("/api/auth/config", {headers: hdrs()})).json(); } catch (e) { CFG = {}; } }
+  renderAuth();
+}
+function renderAuth() {
+  const el = document.getElementById("auth"), m = A.mode;
+  const field = (id, type, ph, ac) => `<input class="search" id="${id}" type="${type}" placeholder="${ph}" autocomplete="${ac}">`;
+  const back = `<a href="#" class="alink" onclick="A.mode='login';renderAuth();return false">Back to log in</a>`;
+  let body = "";
+  if (m === "login" || m === "signup") {
+    body = `<div class="seg"><button class="${m === "login" ? "on" : ""}" onclick="A.mode='login';renderAuth()">Log in</button><button class="${m === "signup" ? "on" : ""}" onclick="A.mode='signup';renderAuth()">Sign up</button></div>
+      ${field("aemail", "email", "Email", "email")}${field("apass", "password", m === "signup" ? "Password (8+ characters)" : "Password", m === "signup" ? "new-password" : "current-password")}
+      <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">${m === "login" ? "Log in" : "Create account"}</button>
+      ${m === "login" ? `<a href="#" class="alink" onclick="A.mode='forgot';renderAuth();return false">Forgot password?</a>` : ""}
+      ${CFG && CFG.telegram_bot ? `<div class="or">or</div><div id="tgw" class="tgw"></div>` : ""}`;
+  } else if (m === "verify" || m === "reset") {
+    body = `<h3>${m === "verify" ? "Check your email" : "Set a new password"}</h3><p class="hint">Enter the 6-digit code we sent to <b>${esc(A.email)}</b>.</p>
+      <input class="search code" id="acode" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code">
+      ${m === "reset" ? field("apass", "password", "New password (8+ characters)", "new-password") : ""}
+      <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">${m === "verify" ? "Verify email" : "Save password"}</button>
+      <a href="#" class="alink" onclick="authResend();return false">Resend code</a>${back}`;
+  } else {
+    body = `<h3>Forgot password</h3><p class="hint">We'll email you a code to set a new one.</p>${field("aemail", "email", "Email", "email")}
+      <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">Send code</button>${back}`;
+  }
+  el.innerHTML = `<div class="abox"><div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>${body}</div>`;
+  const e = document.getElementById("aemail"); if (e) e.value = A.email;
+  const w = document.getElementById("tgw"); if (w) tgWidget(w, onTgLogin);
+  el.querySelectorAll("input").forEach(i => i.addEventListener("keydown", ev => { if (ev.key === "Enter") authSubmit(); }));
+}
+function tgWidget(el, cb) {
+  window.onTgAuth = cb;
+  const s = document.createElement("script"); s.async = true; s.src = "https://telegram.org/js/telegram-widget.js?22";
+  s.setAttribute("data-telegram-login", CFG.telegram_bot); s.setAttribute("data-size", "large"); s.setAttribute("data-radius", "14");
+  s.setAttribute("data-request-access", "write"); s.setAttribute("data-onauth", "onTgAuth(user)");
+  el.appendChild(s);
+}
+async function authSubmit() {
+  const m = A.mode, err = document.getElementById("aerr"), btn = document.getElementById("ago");
+  const v = id => { const x = document.getElementById(id); return x ? x.value : ""; };
+  if (document.getElementById("aemail")) A.email = v("aemail").trim();
+  err.textContent = ""; btn.disabled = true;
+  try {
+    const path = {login: "login", signup: "signup", verify: "verify", forgot: "forgot", reset: "reset"}[m];
+    const d = await apost("/api/auth/" + path, {email: A.email, password: v("apass"), code: v("acode")});
+    if (d.next) { A.mode = d.next; A.email = d.email || A.email; renderAuth(); return; }
+    if (d.ok) { location.reload(); return; }
+  } catch (e) { err.textContent = e.message; }
+  btn.disabled = false;
+}
+async function authResend() { try { await apost("/api/auth/resend", {email: A.email, purpose: A.mode}); toast("Code sent"); } catch (e) { document.getElementById("aerr").textContent = e.message; } }
+async function onTgLogin(u) { try { await apost("/api/auth/telegram", u); location.reload(); } catch (e) { const x = document.getElementById("aerr"); x ? x.textContent = e.message : toast(e.message); } }
+async function logout() { try { await apost("/api/auth/logout", {}); } catch (e) {} try { localStorage.removeItem(BAL_KEY); } catch (e) {} location.reload(); }
+function accountBox() {
+  if (tg || !WHO) return "";
+  return `<div class="section"><span>Account</span></div><div class="kvbox">
+    ${WHO.email ? `<div class="kv"><span>Email</span><span>${esc(WHO.email)}</span></div>` : ""}
+    <div class="kv" style="align-items:center"><span>Telegram</span><span>${WHO.telegram ? "Connected ✓" : `<button class="pill on" onclick="connectTelegram()">Connect</button>`}</span></div></div>
+    <button class="btn ghost full" style="margin-top:12px" onclick="logout()">Log out</button>`;
+}
+async function connectTelegram() {
+  haptic();
+  if (!CFG) { try { CFG = await (await fetch("/api/auth/config", {headers: hdrs()})).json(); } catch (e) { CFG = {}; } }
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div><h2>Connect Telegram</h2>
+    <div class="st">Use @${esc(CFG.telegram_bot || "the bot")} and this website with the same wallets.</div>
+    <p class="hint" style="margin:12px 0">If your Telegram account already has Vex wallets, those are kept and this email account's wallets are removed. If both hold funds, connecting is blocked.</p>
+    <div id="tgw2" class="tgw"></div><div class="err" id="lerr"></div>`;
+  document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
+  tgWidget(document.getElementById("tgw2"), async u => {
+    try { await apost("/api/auth/link", u); toast("Telegram connected"); setTimeout(() => location.reload(), 700); }
+    catch (e) { document.getElementById("lerr").textContent = e.message; }
+  });
+}
 let histFilter = "all";
 let tab = "balances", depNet = null, cur = {code: "USD", symbol: "$"}, historyItems = [];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -186,27 +285,27 @@ function logo(sym, netSym) {
 }
 async function api(path, force) {
   if (!force && cache[path]) return cache[path];
-  const r = await fetch(path, {headers: {"X-Init-Data": initData}});
+  const r = await fetch(path, {headers: hdrs()}); authFail(r);
   const data = await r.json().catch(() => ({error: "Server error"}));
   if (!r.ok) throw new Error(data.error || "Request failed");
   return (cache[path] = data);
 }
 function skeleton(n) { return '<div class="list">' + '<div class="skel"></div>'.repeat(n) + "</div>"; }
 function fail(e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
-function inChat(cmd) { haptic(); toast("Use " + cmd + " in the chat"); setTimeout(() => tg ? tg.close() : 0, 700); }
+function inChat(cmd) { haptic(); toast(tg ? "Use " + cmd + " in the chat" : "Available in the Telegram bot"); setTimeout(() => tg ? tg.close() : 0, 700); }
 function setCurrency(d) { cur = {code: d.currency || "USD", symbol: d.symbol || "$"}; document.getElementById("cur").textContent = cur.code; }
 async function nextCurrency() {
   haptic();
   const code = CURRENCIES[(CURRENCIES.indexOf(cur.code) + 1) % CURRENCIES.length];
   try {
-    const r = await fetch("/api/settings", {method: "POST", headers: {"X-Init-Data": initData, "Content-Type": "application/json"}, body: JSON.stringify({currency: code})});
+    const r = await fetch("/api/settings", {method: "POST", headers: hdrs(true), body: JSON.stringify({currency: code})}); authFail(r);
     if (!r.ok) throw new Error();
     dropBal(); toast("Showing " + code);
     if (tab === "balances") balances(); else document.getElementById("cur").textContent = code;
   } catch (e) { toast("Couldn't change currency"); }
 }
 
-const BAL_KEY = "vex_bal_" + (user ? user.id : "0");
+let BAL_KEY = "vex_bal_" + (user ? user.id : "0");
 function savedBalances() { try { return JSON.parse(localStorage.getItem(BAL_KEY) || "null"); } catch (e) { return null; } }
 let balSeq = 0;
 async function balances(force) {
@@ -253,7 +352,7 @@ function renderBalances(d, updating) {
         <button class="act" onclick="go('swap')"><b>⇄</b>Swap</button>
         <button class="act" onclick="go('history')"><b>≡</b>History</button></div>
       <div class="section"><span>Assets</span><a href="#" onclick="haptic();balances(true);return false">Refresh</a></div>
-      <div class="list">${rows || `<div class="empty">${d.wallets ? "No funds yet. Tap Receive to deposit." : "No wallets yet. Open the bot and tap New Wallet."}</div>`}</div>`;
+      <div class="list">${rows || `<div class="empty">${d.wallets ? "No funds yet. Tap Receive to deposit." : "No wallets yet. <a href='#' style='color:var(--teal)' onclick='go(&quot;more&quot;);moreOpen(&quot;wallets&quot;);return false'>Create wallets</a>"}</div>`}</div>`;
   }
 }
 
@@ -275,7 +374,7 @@ async function deposit() {
     const d = await api("/api/deposit");
     if (tab !== "deposit") return;
     syncBack();
-    if (!d.wallets.length) { view.innerHTML = '<div class="empty">No wallets yet. Open the bot and tap New Wallet.</div>'; return; }
+    if (!d.wallets.length) { view.innerHTML = '<div class="empty">No wallets yet. <a href="#" style="color:var(--teal)" onclick="go(\'more\');moreOpen(\'wallets\');return false">Create wallets</a></div>'; return; }
     const tokens = tokenIndex(d.wallets);
     const t = tokens.find(x => x.symbol === depTok);
     if (!t) {
@@ -368,7 +467,7 @@ function openLink(u) { haptic(); if (!u) return; tg ? tg.openLink(u) : window.op
 // ---------- shared helpers for the action screens
 let me = null;
 async function post(path, body) {
-  const r = await fetch(path, {method: "POST", headers: {"X-Init-Data": initData, "Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  const r = await fetch(path, {method: "POST", headers: hdrs(true), body: JSON.stringify(body || {})}); authFail(r);
   const data = await r.json().catch(() => ({error: "Server error"}));
   if (!r.ok || data.error) { const e = new Error(data.error || "Request failed"); e.data = data; throw e; }
   return data;
@@ -684,7 +783,7 @@ async function moreOpen(section) {
       ${row("⭐", "Address book", "Saved withdrawal addresses", "moreOpen('book')")}</div>
       <div class="section"><span>Settings</span></div>
       <div class="kvbox"><div class="kv"><span>Currency</span><span><span class="row2">${CURRENCIES.map(c => `<button class="pill ${me.currency === c ? "on" : ""}" style="padding:6px 10px" onclick="setPref({currency:'${c}'})">${c}</button>`).join("")}</span></span></div>
-        <div class="kv" style="align-items:center"><span>Deposit alerts</span><span><button class="switch ${me.alerts ? "on" : ""}" onclick="setPref({alerts:${!me.alerts}})"></button></span></div></div>`);
+        <div class="kv" style="align-items:center"><span>Deposit alerts</span><span><button class="switch ${me.alerts ? "on" : ""}" onclick="setPref({alerts:${!me.alerts}})"></button></span></div></div>${accountBox()}`);
     return;
   }
   const back = () => moreOpen();
@@ -797,7 +896,14 @@ addEventListener("touchend", () => {
   pullY = null;
 });
 
-if (!initData) view.innerHTML = '<div class="empty">Open this app from the Vex bot in Telegram.</div>';
+function startWeb() {
+  fetch("/api/auth/whoami", {headers: hdrs()}).then(r => r.ok ? r.json() : Promise.reject()).then(w => {
+    WHO = w; BAL_KEY = "vex_bal_" + w.user_id;
+    document.getElementById("who").textContent = w.email ? w.email.split("@")[0] : "Telegram";
+    balances(); loadMe().then(() => { if (tab === "balances" && cache["/api/balances"]) renderBalances(cache["/api/balances"], false); }).catch(() => {});
+  }).catch(() => showAuth());
+}
+if (!initData) startWeb();
 else { balances(); loadMe().then(() => { if (tab === "balances" && cache["/api/balances"]) renderBalances(cache["/api/balances"], false); }).catch(() => {}); }
 </script>
 </body>

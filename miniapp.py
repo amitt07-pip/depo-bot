@@ -11,6 +11,8 @@ from urllib.parse import parse_qsl
 
 from aiohttp import web
 
+SESSION_COOKIE = "vex_session"
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _STATIC = os.path.join(_HERE, "miniapp")
 _TOKENS = os.path.join(_HERE, "assets", "tokens")
@@ -38,14 +40,29 @@ def verify_init_data(init_data: str, bot_token: str, max_age: int = MAX_AGE):
     return user if isinstance(user.get("id"), int) else None
 
 
-def create_app(bot_token: str, api) -> web.Application:
-    """`api` provides: allowed(uid), balances(uid), deposit(uid), history(uid) (all but allowed async)."""
+def create_app(bot_token: str, api, auth=None) -> web.Application:
+    """`api` provides: allowed(uid), balances(uid), deposit(uid), history(uid) (all but allowed async).
+    `auth` (webauth.WebAuth) adds website sign-in with a session cookie."""
+
+    def deny(status, msg):
+        cls = web.HTTPUnauthorized if status == 401 else web.HTTPForbidden
+        raise cls(text=json.dumps({"error": msg}), content_type="application/json")
+
+    def web_session(request):
+        if auth is None:
+            return None
+        # A custom header can't be sent cross-site without CORS, which we never allow: blocks CSRF.
+        if request.headers.get("X-Vex") != "1":
+            return None
+        return auth.session(request.cookies.get(SESSION_COOKIE, ""))
 
     def user_of(request):
         user = verify_init_data(request.headers.get("X-Init-Data", ""), bot_token)
         if user is None:
-            raise web.HTTPUnauthorized(text=json.dumps({"error": "Open the app from the Vex bot."}),
-                                       content_type="application/json")
+            sess = web_session(request)
+            if sess is None:
+                deny(401, "Please log in." if auth else "Open the app from the Vex bot.")
+            user = {"id": sess["user_id"]}
         if not api.allowed(user["id"]):
             raise web.HTTPForbidden(text=json.dumps({"error": "You are not authorised to use the bot."}),
                                     content_type="application/json")
@@ -103,7 +120,70 @@ def create_app(bot_token: str, api) -> web.Application:
             return respond(await fn(user["id"], dict(request.query)))
         return wrapped
 
+    def client_ip(request):
+        return (request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0]
+                or request.remote or "?").strip()
+
+    def with_cookie(data, token=None, clear=False, request=None):
+        resp = respond(data)
+        secure = request is None or request.secure or request.headers.get("X-Forwarded-Proto", "") == "https"
+        if token:
+            resp.set_cookie(SESSION_COOKIE, token, max_age=30 * 86400, httponly=True, secure=secure,
+                            samesite="Lax", path="/")
+        if clear:
+            resp.del_cookie(SESSION_COOKIE, path="/")
+        return resp
+
+    def auth_post(name, sets_cookie=False):
+        async def wrapped(request):
+            if request.headers.get("X-Vex") != "1":
+                deny(403, "Bad request.")
+            body = await _body(request)
+            fn = getattr(auth, name)
+            if sets_cookie:
+                res = fn(body) if name == "telegram_login" else await fn(client_ip(request), body)
+                data, token = res
+                if token and data.get("ok"):
+                    uid = auth.session(token)["user_id"]
+                    if not api.allowed(uid):
+                        auth.end_session(token)
+                        return respond({"error": "You are not authorised to use the bot."})
+                return with_cookie(data, token, request=request)
+            return respond(await fn(client_ip(request), body))
+        return wrapped
+
+    async def auth_config(request):
+        bot = getattr(api, "bot_username", None)
+        return respond({"telegram_bot": bot() if callable(bot) else "", "email": True})
+
+    async def auth_whoami(request):
+        sess = web_session(request)
+        if sess is None:
+            deny(401, "Please log in.")
+        return respond(auth.whoami(sess))
+
+    async def auth_link(request):
+        if request.headers.get("X-Vex") != "1":
+            deny(403, "Bad request.")
+        sess = web_session(request)
+        if sess is None:
+            deny(401, "Please log in.")
+        return respond(await auth.link_telegram(sess, await _body(request)))
+
+    async def auth_logout(request):
+        if request.headers.get("X-Vex") == "1":
+            auth.end_session(request.cookies.get(SESSION_COOKIE, ""))
+        return with_cookie({"ok": True}, clear=True, request=request)
+
     app = web.Application(middlewares=[security_headers], client_max_size=4096)
+    if auth is not None:
+        app.router.add_get("/api/auth/config", auth_config)
+        app.router.add_get("/api/auth/whoami", auth_whoami)
+        app.router.add_post("/api/auth/link", auth_link)
+        app.router.add_post("/api/auth/logout", auth_logout)
+        for name, cookie in (("signup", False), ("verify", True), ("login", True), ("forgot", False),
+                             ("reset", True), ("resend", False), ("telegram_login", True)):
+            app.router.add_post(f"/api/auth/{name.replace('telegram_login', 'telegram')}", auth_post(name, cookie))
     app.router.add_get("/", index)
     app.router.add_get("/logo/{sym}.png", logo)
     app.router.add_get("/api/balances", handler(api.balances))
@@ -122,8 +202,8 @@ def create_app(bot_token: str, api) -> web.Application:
     return app
 
 
-async def start(bot_token: str, api, host: str, port: int) -> web.AppRunner:
-    runner = web.AppRunner(create_app(bot_token, api), access_log=None)
+async def start(bot_token: str, api, host: str, port: int, auth=None) -> web.AppRunner:
+    runner = web.AppRunner(create_app(bot_token, api, auth), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, host, port).start()
     return runner

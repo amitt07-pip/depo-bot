@@ -3251,6 +3251,40 @@ class WalletDatabase:
         conn.commit()
         conn.close()
 
+    def move_user(self, old_id: int, new_id: int):
+        """Hand every row of `old_id` to `new_id` (which has no wallets). The old account's
+        phrase and PIN replace any the new one had; other clashing rows keep the new one's."""
+        conn = sqlite3.connect(self.db_path)
+        cur = conn.cursor()
+        skip = {"web_accounts", "web_sessions", "web_codes", "bot_chats", "retired_wallets"}
+        tables = [r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        for t in ("user_phrases", "user_pins"):
+            if t in tables:
+                cur.execute(f"DELETE FROM {t} WHERE user_id = ?", (new_id,))
+        for t in tables:
+            if t in skip or not any(c[1] == "user_id" for c in cur.execute(f"PRAGMA table_info({t})")):
+                continue
+            cur.execute(f"UPDATE OR IGNORE {t} SET user_id = ? WHERE user_id = ?", (new_id, old_id))
+            cur.execute(f"DELETE FROM {t} WHERE user_id = ?", (old_id,))
+        conn.commit()
+        conn.close()
+
+    def drop_user_wallets(self, user_id: int):
+        """Remove an (empty) account's wallets, keeping their keys in retired_wallets."""
+        conn = sqlite3.connect(self.db_path)
+        cur = conn.cursor()
+        self._retired_table(cur)
+        cur.execute("INSERT INTO retired_wallets (user_id, network, address, encrypted_private_key) "
+                    "SELECT user_id, network, address, encrypted_private_key FROM wallets WHERE user_id = ?",
+                    (user_id,))
+        for t in ("wallets", "user_phrases", "user_pins", "user_settings", "address_book"):
+            try:
+                cur.execute(f"DELETE FROM {t} WHERE user_id = ?", (user_id,))
+            except sqlite3.OperationalError:
+                pass
+        conn.commit()
+        conn.close()
+
     def get_all_wallets(self, user_id: int) -> list:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -14466,6 +14500,9 @@ async def send_deposit_alert(bot, chat_ids, network, address, symbol, amount, ne
         f"{ui('money')}  <b>Balance:</b>  <code>{esc(new_balance)} {esc(symbol)}</code>"
     )
     for chat_id in chat_ids:
+        if chat_id < 0 and MINI_APP.get("auth") and MINI_APP["auth"].email_for_user(chat_id):
+            await email_notify(chat_id, f"Deposit received: +{_fmt_amount(amount)} {symbol}", text, explorer_url)
+            continue
         try:
             sent = await send_rich_screen(bot, chat_id, None, "", keyboard, image=png) if png else None
             if not sent and png:
@@ -14796,6 +14833,11 @@ class MiniAppAPI:
         return is_authorized(user_id)
 
     @staticmethod
+    def bot_username() -> str:
+        bot = MINI_APP.get("bot")
+        return getattr(bot, "username", "") or "" if bot is not None else ""
+
+    @staticmethod
     async def balances(user_id: int, fresh: bool = False, wait: bool = False) -> dict:
         """Opens instantly from cached balances (`stale` set while a refresh runs in the background);
         `wait` waits for that refresh, `fresh` forces a live lookup."""
@@ -15006,7 +15048,55 @@ async def retire_phrase_messages(bot, user_id: int):
         await scrub(pinned.message_id)
 
 
+async def link_web_account(old_id: int, telegram_id: int):
+    """Connect an email account to a Telegram account. The Telegram account's wallets win;
+    the email account's wallets are dropped only if they hold nothing. Returns an error or None."""
+    if not is_authorized(telegram_id):
+        return "That Telegram account isn't allowed to use the bot."
+    mine = db.get_all_wallets(old_id) or []
+    if not db.get_all_wallets(telegram_id):
+        db.move_user(old_id, telegram_id)
+        return None
+    if mine:
+        results = await asyncio.gather(*(wallet_holdings(w["network"], w["address"], True) for w in mine),
+                                       return_exceptions=True)
+        if any(isinstance(r, Exception) for r in results):
+            return "Couldn't check your balances right now. Try again in a minute."
+        if any(amount and amount > 0 for r in results for _, amount, _ in r):
+            return ("Both accounts hold funds. Move the funds out of this email account first, "
+                    "then connect Telegram.")
+        db.drop_user_wallets(old_id)
+    db.move_user(old_id, telegram_id)
+    return None
+
+
+def _plain(text: str) -> str:
+    text = re.sub(r"<br\s*/?>", "\n", text or "")
+    return html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
+async def email_notify(user_id: int, subject: str, text: str, url: str = "", button: str = "View on Explorer"):
+    """Alert for website-only accounts (no Telegram chat): send it by email."""
+    auth = MINI_APP.get("auth")
+    email = auth.email_for_user(user_id) if auth else None
+    if not email:
+        return False
+    lines = "".join(f"<div>{html.escape(l)}</div>" if l.strip() else "<div style='height:8px'></div>"
+                    for l in _plain(text).strip().split("\n")[1:])
+    if url:
+        lines += (f'<a href="{html.escape(url)}" style="display:inline-block;margin-top:18px;padding:12px 18px;'
+                  f'border-radius:12px;background:#8b5cf6;color:#fff;text-decoration:none;font-weight:700">'
+                  f'{html.escape(button)}</a>')
+    if MINI_APP_URL:
+        lines += (f'<div style="margin-top:16px"><a href="{html.escape(MINI_APP_URL)}" style="color:#2dd4bf">'
+                  f'Open Vex</a></div>')
+    return await auth.send_email(email, subject, auth.email_html(html.escape(subject), lines))
+
+
 async def _app_notify(user_id: int, text: str, url: str = "", markup=None):
+    if user_id < 0:
+        await email_notify(user_id, _plain(text).strip().split("\n")[0].strip() or "Vex", text, url)
+        return None
     bot = MINI_APP.get("bot")
     if bot is None:
         return None
@@ -15494,6 +15584,8 @@ async def app_wallets(user_id: int, query: dict = None) -> dict:
 
 
 async def app_generate(user_id: int, body: dict) -> dict:
+    if user_id < 0 and not db.get_pin(user_id):
+        return {"error": "Set a PIN first. It protects your wallets and recovery phrase."}
     network = str(body.get("network") or "").upper()
     bot = MINI_APP.get("bot")
     if network == "ALL":
@@ -15598,7 +15690,12 @@ async def start_mini_app(application):
         return
     try:
         import miniapp
-        MINI_APP["runner"] = await miniapp.start(BOT_TOKEN, MiniAppAPI, MINI_APP_HOST, MINI_APP_PORT)
+        auth = None
+        if os.getenv("WEB_ACCOUNTS", "1") != "0":
+            import webauth
+            auth = webauth.WebAuth(db.db_path, BOT_TOKEN, link_hook=link_web_account, brand="Vex")
+            MINI_APP["auth"] = auth
+        MINI_APP["runner"] = await miniapp.start(BOT_TOKEN, MiniAppAPI, MINI_APP_HOST, MINI_APP_PORT, auth)
         logger.info(f"Mini App server listening on {MINI_APP_HOST}:{MINI_APP_PORT}")
     except Exception as e:
         logger.error(f"Mini App server failed to start: {e}")
