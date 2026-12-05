@@ -144,7 +144,7 @@ class WebAuth:
             c.execute("DELETE FROM web_sessions WHERE token_hash = ?", (_sha(token or ""),))
 
     # ------------------------------------------------------------------ email
-    async def send_email(self, to: str, subject: str, html_body: str) -> bool:
+    async def send_email(self, to: str, subject: str, html_body: str, text: str = "") -> bool:
         key = "".join(os.getenv("RESEND_API_KEY", "").split())
         sender = " ".join(os.getenv("MAIL_FROM", "").split()).strip("\"'")
         if sender and "@" not in sender:
@@ -154,7 +154,8 @@ class WebAuth:
             return False
         try:
             async with aiohttp.ClientSession() as s:
-                async with s.post(RESEND_API, json={"from": sender, "to": [to], "subject": subject, "html": html_body},
+                async with s.post(RESEND_API, json={"from": sender, "to": [to], "subject": subject, "html": html_body,
+                                                  **({"text": text} if text else {})},
                                   headers={"Authorization": f"Bearer {key}"},
                                   timeout=aiohttp.ClientTimeout(total=10)) as r:
                     if r.status >= 300:
@@ -165,19 +166,72 @@ class WebAuth:
             logger.warning(f"Email to {to} failed: {e}")
             return False
 
-    def email_html(self, title: str, body: str) -> str:
-        return (
-            '<div style="background:#0a0d1a;padding:32px 16px;font-family:Inter,Segoe UI,Arial,sans-serif">'
-            '<div style="max-width:440px;margin:0 auto;background:#14172e;border-radius:20px;padding:28px;'
-            'border:1px solid #2a2e4d;color:#eef0fb">'
-            '<div style="font-weight:800;font-size:20px;margin-bottom:18px">'
-            '<span style="display:inline-block;width:30px;height:30px;line-height:30px;text-align:center;'
-            'border-radius:9px;background:linear-gradient(135deg,#8b5cf6,#2dd4bf);margin-right:8px">V</span>'
-            f'{self.brand}</div><h2 style="margin:0 0 12px;font-size:20px">{title}</h2>'
-            f'<div style="font-size:14px;line-height:1.6;color:#c9cdea">{body}</div></div></div>'
-        )
+    @staticmethod
+    def app_url() -> str:
+        return os.getenv("MINI_APP_URL", "").strip().rstrip("/")
 
-    async def send_code(self, email: str, purpose: str) -> str:
+    def email_html(self, title: str, body: str, preheader: str = "", footer: str = "") -> str:
+        """Vex-branded, email-client-safe (tables + inline styles) layout."""
+        url = self.app_url()
+        logo = (f'<img src="{url}/brand/icon.png" width="40" height="40" alt="Vex" '
+                f'style="display:block;border:0;border-radius:11px">' if url.startswith("https://") else
+                '<div style="width:40px;height:40px;line-height:40px;text-align:center;border-radius:11px;'
+                'background:#6366f1;color:#fff;font-weight:800;font-size:20px">V</div>')
+        open_link = (f'<a href="{url}" style="color:#2dd4bf;text-decoration:none;font-weight:600">'
+                     f'{url.replace("https://", "")}</a>' if url else self.brand)
+        footer = footer or "You're receiving this because this email is linked to a Vex account."
+        return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"><title>{title}</title></head>
+<body style="margin:0;padding:0;background:#070914">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#070914">{preheader}&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#070914;padding:32px 12px;font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px">
+<tr><td style="padding:0 4px 18px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="vertical-align:middle">{logo}</td>
+<td style="vertical-align:middle;padding-left:12px;color:#ffffff;font-size:20px;font-weight:800;letter-spacing:-.2px">{self.brand}
+<span style="color:#8d93b3;font-weight:600;font-size:13px;letter-spacing:.4px">&nbsp;WALLET</span></td>
+</tr></table></td></tr>
+<tr><td style="background:#121530;border:1px solid #262a4f;border-radius:22px;overflow:hidden">
+<div style="height:4px;background:#6366f1;background-image:linear-gradient(90deg,#8b5cf6,#6366f1,#2dd4bf);border-radius:22px 22px 0 0"></div>
+<div style="padding:30px 28px 28px">
+<h1 style="margin:0 0 10px;color:#ffffff;font-size:22px;line-height:1.3;font-weight:800">{title}</h1>
+<div style="color:#b8bddc;font-size:14px;line-height:1.65">{body}</div>
+</div></td></tr>
+<tr><td style="padding:20px 8px 0;text-align:center;color:#6b7194;font-size:12px;line-height:1.7">
+{footer}<br>{open_link} &nbsp;&middot;&nbsp; Multi-chain crypto wallet</td></tr>
+</table></td></tr></table></body></html>"""
+
+    def code_email(self, code: str, purpose: str, ip: str = "") -> tuple:
+        """(subject, html, text) for a verification / password-reset code."""
+        verify = purpose == "verify"
+        title = "Confirm your email" if verify else "Reset your password"
+        lead = ("Welcome to Vex! Enter this code on the sign-up screen to finish creating your account."
+                if verify else "Use this code to set a new password for your Vex account.")
+        cells = "".join(
+            f'<td style="padding:0 4px"><div style="width:44px;height:56px;line-height:56px;text-align:center;'
+            f'background:#0b0e22;border:1px solid #343a6b;border-radius:12px;color:#ffffff;font-size:28px;'
+            f'font-weight:800;font-family:\'JetBrains Mono\',SFMono-Regular,Menlo,Consolas,monospace">{c}</div></td>'
+            for c in code)
+        now = time.gmtime(time.time() + 19800)
+        when = time.strftime("%d %b %Y, %I:%M %p IST", now)
+        meta = f"{when}" + (f" &middot; IP {ip}" if ip and ip != "?" else "")
+        body = f"""{lead}
+<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:26px auto 10px"><tr>{cells}</tr></table>
+<div style="text-align:center;margin:0 0 24px"><span style="display:inline-block;padding:6px 12px;border-radius:999px;
+background:#1b2a3a;color:#5eead4;font-size:12px;font-weight:700">&#9201; Expires in 15 minutes</span></div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0d1028;border:1px solid #262a4f;border-radius:14px">
+<tr><td style="padding:14px 16px;font-size:13px;line-height:1.6;color:#b8bddc">
+<b style="color:#fbbf24">&#128274; Keep this code private.</b> Vex will never ask for it by phone, chat or email.
+{'' if verify else '<br>Changing your password logs you out on other devices.'}</td></tr></table>
+<div style="margin-top:18px;font-size:12px;color:#6b7194">Requested {meta}<br>
+Didn't request this? You can safely ignore this email.</div>"""
+        subject = f"{code} is your {self.brand} {'verification' if verify else 'reset'} code"
+        text = (f"{title}\n\n{lead}\n\nYour code: {code}\nIt expires in 15 minutes.\n\n"
+                f"Never share this code. Didn't request it? Ignore this email.\n\n{self.app_url()}")
+        return subject, self.email_html(title, body, preheader=f"Your {self.brand} code is {code}"), text
+
+    async def send_code(self, email: str, purpose: str, ip: str = "") -> str:
         """Email a fresh 6-digit code. Returns an error message or ''."""
         email = norm_email(email)
         if not self.limits.allow(f"code1:{email}", 1, 50) or not self.limits.allow(f"codeh:{email}", 6, 3600):
@@ -187,15 +241,11 @@ class WebAuth:
             c.execute("INSERT OR REPLACE INTO web_codes (email, purpose, code_hash, expires, tries) "
                       "VALUES (?, ?, ?, ?, 0)", (email, purpose, _sha(f"{email}:{purpose}:{code}"),
                                                  time.time() + CODE_TTL))
-        title = "Verify your email" if purpose == "verify" else "Reset your password"
-        lead = ("Enter this code to finish creating your account." if purpose == "verify"
-                else "Enter this code to set a new password. If you didn't ask for this, ignore this email.")
-        html_body = self.email_html(title, f'{lead}<div style="font-size:34px;font-weight:800;letter-spacing:8px;'
-                                           f'margin:20px 0;color:#fff">{code}</div>The code expires in 15 minutes.')
+        subject, html_body, text = self.code_email(code, purpose, ip)
         if os.getenv("WEB_AUTH_DEV") == "1":
             logger.warning(f"[dev] {purpose} code for {email}: {code}")
             return ""
-        if not await self.send_email(email, f"{code} is your {self.brand} code", html_body):
+        if not await self.send_email(email, subject, html_body, text):
             return "Couldn't send the email. Try again later."
         return ""
 
@@ -247,7 +297,7 @@ class WebAuth:
                 c.execute("UPDATE web_accounts SET user_id = ? WHERE id = ?", (-cur.lastrowid, cur.lastrowid))
             acc = self.account(email=email)
         await self._set_password(acc["id"], password)
-        err = await self.send_code(email, "verify")
+        err = await self.send_code(email, "verify", ip)
         return {"error": err} if err else {"next": "verify", "email": email}
 
     async def verify(self, ip: str, body: dict):
@@ -272,7 +322,7 @@ class WebAuth:
         if not acc or not acc["pw_hash"] or not hmac.compare_digest(given, acc["pw_hash"]):
             return {"error": "Wrong email or password."}, None
         if not acc["verified"]:
-            err = await self.send_code(email, "verify")
+            err = await self.send_code(email, "verify", ip)
             return ({"error": err} if err else {"next": "verify", "email": email}), None
         return {"ok": True}, self.new_session(acc["user_id"], acc["id"])
 
@@ -283,7 +333,7 @@ class WebAuth:
         if not self.limits.allow(f"forgot:{ip}", 10, 3600):
             return {"error": "Too many requests. Try again later."}
         if self.account(email=email):
-            err = await self.send_code(email, "reset")
+            err = await self.send_code(email, "reset", ip)
             if err:
                 return {"error": err}
         return {"next": "reset", "email": email}
@@ -309,7 +359,7 @@ class WebAuth:
         email, purpose = norm_email(body.get("email")), body.get("purpose")
         if purpose not in ("verify", "reset") or not self.account(email=email):
             return {"ok": True}
-        err = await self.send_code(email, purpose)
+        err = await self.send_code(email, purpose, ip)
         return {"error": err} if err else {"ok": True}
 
     def telegram_login(self, body: dict):

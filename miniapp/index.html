@@ -141,7 +141,28 @@ background:radial-gradient(900px 420px at 10% -10%,rgba(139,92,246,.32),transpar
 .alink{display:inline-block;margin:14px 14px 0 0;color:var(--teal);font-size:13px;text-decoration:none}
 .or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;margin:18px 0 12px}.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
 .tgw{display:flex;justify-content:center;min-height:44px}
-.code{text-align:center;font-size:24px;letter-spacing:10px;font-weight:800}
+.otp{display:flex;gap:8px;justify-content:center;margin:18px 0 6px}
+.otp input{width:46px;height:58px;border-radius:14px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.28);color:#fff;
+text-align:center;font:800 26px "JetBrains Mono",ui-monospace,monospace;outline:none;transition:.15s;caret-color:var(--teal)}
+.otp input:focus{border-color:var(--violet);box-shadow:0 0 0 3px rgba(139,92,246,.25);background:rgba(139,92,246,.08)}
+.otp input.f{border-color:rgba(45,212,191,.55)}
+.otp.bad input{border-color:var(--bad);box-shadow:0 0 0 3px rgba(248,113,113,.15)}
+.otp.ok input{border-color:var(--good);color:var(--good);box-shadow:0 0 0 3px rgba(52,211,153,.18)}
+.shake{animation:shake .38s}
+@keyframes shake{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
+.mailic{width:64px;height:64px;border-radius:20px;margin:6px auto 12px;display:flex;align-items:center;justify-content:center;
+background:var(--grad);box-shadow:0 10px 30px rgba(139,92,246,.35);font-size:30px}
+.abox h3{text-align:center;font-size:20px}
+.who{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:999px;
+padding:5px 6px 5px 12px;font-size:13px;color:var(--text);margin-top:4px}
+.who a{color:var(--teal);text-decoration:none;font-weight:700;font-size:12px;padding:3px 8px;border-radius:999px;background:rgba(45,212,191,.1)}
+.rs{text-align:center;font-size:13px;color:var(--muted);margin-top:14px}.rs a{color:var(--teal);font-weight:700;text-decoration:none}
+.pw{position:relative}.pw input{padding-right:64px}
+.pw button{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--muted);font-size:12px;font-weight:700;padding:6px 8px;margin-top:-4px}
+.meter{height:4px;border-radius:4px;background:rgba(255,255,255,.07);margin:-2px 2px 4px;overflow:hidden}
+.meter i{display:block;height:100%;width:0;border-radius:4px;transition:.25s}
+.mlabel{font-size:11px;color:var(--muted);margin:0 2px 6px;min-height:14px}
+.abox .center{text-align:center}
 @media(min-width:620px){body{max-width:520px;margin:0 auto}.tabs{left:calc(50% - 248px);right:calc(50% - 248px)}.sheet{max-width:520px;margin:0 auto}}
 </style>
 </head>
@@ -194,7 +215,10 @@ async function showAuth(mode) {
 }
 function renderAuth() {
   const el = document.getElementById("auth"), m = A.mode;
-  const field = (id, type, ph, ac) => `<input class="search" id="${id}" type="${type}" placeholder="${ph}" autocomplete="${ac}">`;
+  const field = (id, type, ph, ac) => type === "password"
+    ? `<div class="pw"><input class="search" id="${id}" type="password" placeholder="${ph}" autocomplete="${ac}"><button type="button" onclick="togglePw('${id}', this)">Show</button></div>${ac === "new-password" ? '<div class="meter"><i id="pmeter"></i></div><div class="mlabel" id="plabel"></div>' : ""}`
+    : `<input class="search" id="${id}" type="${type}" placeholder="${ph}" autocomplete="${ac}">`;
+  const otp = `<div class="otp" id="otp">${[0, 1, 2, 3, 4, 5].map(i => `<input inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit ${i + 1}" autocomplete="${i ? "off" : "one-time-code"}">`).join("")}</div>`;
   const back = `<a href="#" class="alink" onclick="A.mode='login';renderAuth();return false">Back to log in</a>`;
   let body = "";
   if (m === "login" || m === "signup") {
@@ -204,19 +228,24 @@ function renderAuth() {
       ${m === "login" ? `<a href="#" class="alink" onclick="A.mode='forgot';renderAuth();return false">Forgot password?</a>` : ""}
       ${CFG && CFG.telegram_bot ? `<div class="or">or</div><div id="tgw" class="tgw"></div>` : ""}`;
   } else if (m === "verify" || m === "reset") {
-    body = `<h3>${m === "verify" ? "Check your email" : "Set a new password"}</h3><p class="hint">Enter the 6-digit code we sent to <b>${esc(A.email)}</b>.</p>
-      <input class="search code" id="acode" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code">
-      ${m === "reset" ? field("apass", "password", "New password (8+ characters)", "new-password") : ""}
-      <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">${m === "verify" ? "Verify email" : "Save password"}</button>
-      <a href="#" class="alink" onclick="authResend();return false">Resend code</a>${back}`;
+    body = `<div class="mailic">${m === "verify" ? "✉️" : "🔑"}</div><h3>${m === "verify" ? "Check your inbox" : "Reset your password"}</h3>
+      <div class="center"><p class="hint" style="margin-bottom:6px">Enter the 6-digit code we sent to</p>
+      <span class="who">${esc(maskEmail(A.email))}<a href="#" onclick="A.mode='${m === "verify" ? "signup" : "forgot"}';renderAuth();return false">Change</a></span></div>
+      ${otp}${m === "reset" ? `<div style="margin-top:14px">${field("apass", "password", "New password (8+ characters)", "new-password")}</div>` : ""}
+      <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">${m === "verify" ? "Verify email" : "Save new password"}</button>
+      <div class="rs" id="rs"></div><p class="hint" style="margin-top:10px">Can't find it? Check your spam or promotions folder.</p>
+      <div class="center">${back}</div>`;
   } else {
     body = `<h3>Forgot password</h3><p class="hint">We'll email you a code to set a new one.</p>${field("aemail", "email", "Email", "email")}
       <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">Send code</button>${back}`;
   }
-  el.innerHTML = `<div class="abox"><div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>${body}</div>`;
+  el.innerHTML = `<div class="abox">${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
+  if (document.getElementById("otp")) { setupOtp(m === "verify"); resendTick(); }
+  const np = document.querySelector('input[autocomplete="new-password"]'); if (np) np.addEventListener("input", () => pwMeter(np.value));
   const e = document.getElementById("aemail"); if (e) e.value = A.email;
   const w = document.getElementById("tgw"); if (w) tgWidget(w, onTgLogin);
   el.querySelectorAll("input").forEach(i => i.addEventListener("keydown", ev => { if (ev.key === "Enter") authSubmit(); }));
+  const first = el.querySelector(m === "verify" || m === "reset" ? "#otp input" : "#aemail"); if (first && !("ontouchstart" in window)) first.focus();
 }
 function tgWidget(el, cb) {
   window.onTgAuth = cb;
@@ -232,13 +261,69 @@ async function authSubmit() {
   err.textContent = ""; btn.disabled = true;
   try {
     const path = {login: "login", signup: "signup", verify: "verify", forgot: "forgot", reset: "reset"}[m];
-    const d = await apost("/api/auth/" + path, {email: A.email, password: v("apass"), code: v("acode")});
-    if (d.next) { A.mode = d.next; A.email = d.email || A.email; renderAuth(); return; }
-    if (d.ok) { location.reload(); return; }
-  } catch (e) { err.textContent = e.message; }
+    const d = await apost("/api/auth/" + path, {email: A.email, password: v("apass"), code: otpVal()});
+    if (d.next) { A.mode = d.next; A.email = d.email || A.email; A.sentAt = Date.now(); renderAuth(); return; }
+    if (d.ok) {
+      const o = document.getElementById("otp"); if (o) o.classList.add("ok");
+      if (document.activeElement) document.activeElement.blur();
+      btn.textContent = "✓ Verified"; btn.style.cssText = "background:var(--good);opacity:1"; haptic(); setTimeout(() => location.reload(), o ? 650 : 0); return;
+    }
+  } catch (e) {
+    err.textContent = e.message;
+    const o = document.getElementById("otp");
+    if (o && /code/i.test(e.message)) {
+      o.classList.remove("shake"); void o.offsetWidth; o.classList.add("bad", "shake");
+      o.querySelectorAll("input").forEach(i => { i.value = ""; i.classList.remove("f"); }); o.querySelector("input").focus();
+    }
+  }
   btn.disabled = false;
 }
-async function authResend() { try { await apost("/api/auth/resend", {email: A.email, purpose: A.mode}); toast("Code sent"); } catch (e) { document.getElementById("aerr").textContent = e.message; } }
+async function authResend() {
+  try { await apost("/api/auth/resend", {email: A.email, purpose: A.mode}); A.sentAt = Date.now(); resendTick(); toast("New code sent"); }
+  catch (e) { document.getElementById("aerr").textContent = e.message; }
+}
+function maskEmail(e) { const [u, d] = String(e || "").split("@"); if (!d) return e || ""; return (u.length <= 2 ? u[0] + "•" : u.slice(0, 2) + "•".repeat(Math.min(5, u.length - 2))) + "@" + d; }
+function otpVal() { return [...document.querySelectorAll("#otp input")].map(i => i.value).join(""); }
+function setupOtp(autoSubmit) {
+  const box = document.getElementById("otp"), ins = [...box.querySelectorAll("input")];
+  const fill = (start, digits) => {
+    digits.split("").slice(0, 6 - start).forEach((c, k) => { ins[start + k].value = c; ins[start + k].classList.add("f"); });
+    const next = ins.find(i => !i.value); (next || ins[5]).focus();
+    if (!next) { if (autoSubmit) authSubmit(); else { const p = document.getElementById("apass"); if (p && !p.value) p.focus(); } }
+  };
+  ins.forEach((inp, i) => {
+    inp.addEventListener("input", () => {
+      box.classList.remove("bad"); const dg = inp.value.replace(/\D/g, "");
+      inp.value = ""; inp.classList.remove("f"); if (dg) fill(i, dg);
+    });
+    inp.addEventListener("keydown", ev => {
+      if (ev.key === "Backspace" && !inp.value && i) { ins[i - 1].value = ""; ins[i - 1].classList.remove("f"); ins[i - 1].focus(); ev.preventDefault(); }
+      else if (ev.key === "ArrowLeft" && i) ins[i - 1].focus();
+      else if (ev.key === "ArrowRight" && i < 5) ins[i + 1].focus();
+    });
+    inp.addEventListener("paste", ev => { const dg = (ev.clipboardData.getData("text") || "").replace(/\D/g, ""); if (dg) { ev.preventDefault(); fill(0, dg); } });
+    inp.addEventListener("focus", () => inp.select());
+  });
+}
+let rsTimer = null;
+function resendTick() {
+  clearInterval(rsTimer);
+  const draw = () => {
+    const el = document.getElementById("rs"); if (!el) return clearInterval(rsTimer);
+    const left = Math.ceil(60 - (Date.now() - (A.sentAt || 0)) / 1000);
+    el.innerHTML = left > 0 ? `Resend code in <b>0:${String(left).padStart(2, "0")}</b>` : `Didn't get it? <a href="#" onclick="authResend();return false">Resend code</a>`;
+    if (left <= 0) clearInterval(rsTimer);
+  };
+  draw(); rsTimer = setInterval(draw, 1000);
+}
+function togglePw(id, b) { const i = document.getElementById(id); const show = i.type === "password"; i.type = show ? "text" : "password"; b.textContent = show ? "Hide" : "Show"; }
+function pwMeter(v) {
+  const score = (v.length >= 8) + (v.length >= 12) + (/[A-Z]/.test(v) && /[a-z]/.test(v)) + /\d/.test(v) + /[^A-Za-z0-9]/.test(v);
+  const lv = !v ? 0 : v.length < 8 ? 1 : score <= 2 ? 2 : score <= 3 ? 3 : 4;
+  const c = ["", "#f87171", "#fbbf24", "#60a5fa", "#34d399"][lv], t = ["", "Too short", "Fair", "Good", "Strong"][lv];
+  const m = document.getElementById("pmeter"), l = document.getElementById("plabel");
+  if (m) { m.style.width = lv * 25 + "%"; m.style.background = c; } if (l) { l.textContent = t; l.style.color = c; }
+}
 async function onTgLogin(u) { try { await apost("/api/auth/telegram", u); location.reload(); } catch (e) { const x = document.getElementById("aerr"); x ? x.textContent = e.message : toast(e.message); } }
 async function logout() { try { await apost("/api/auth/logout", {}); } catch (e) {} try { localStorage.removeItem(BAL_KEY); } catch (e) {} location.reload(); }
 function accountBox() {

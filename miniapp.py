@@ -90,6 +90,10 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
+    async def brand_icon(request):
+        return web.FileResponse(os.path.join(os.path.dirname(_TOKENS), "brand", "icon.png"),
+                                headers={"Cache-Control": "public, max-age=86400"})
+
     @web.middleware
     async def security_headers(request, handler):
         resp = await handler(request)
@@ -186,6 +190,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             app.router.add_post(f"/api/auth/{name.replace('telegram_login', 'telegram')}", auth_post(name, cookie))
     app.router.add_get("/", index)
     app.router.add_get("/logo/{sym}.png", logo)
+    app.router.add_get("/brand/icon.png", brand_icon)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))
