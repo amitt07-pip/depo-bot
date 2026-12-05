@@ -346,6 +346,32 @@ background-size:44px 44px;-webkit-mask-image:radial-gradient(ellipse 70% 60% at 
 .auth .abox,.auth .land{position:relative;z-index:1}
 .abox{background:rgba(21,25,34,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 @media(prefers-reduced-motion:reduce){.abg .gl,.abg .coin{animation:none}}
+/* intro transitions */
+.iveil{position:fixed;inset:0;z-index:60;pointer-events:none;display:grid;place-items:center;
+background:radial-gradient(520px 360px at 50% 45%,rgba(110,116,255,.38),transparent 70%),radial-gradient(420px 300px at 70% 70%,rgba(139,92,246,.22),transparent 70%),#0a0c13;
+clip-path:circle(0 at var(--x) var(--y));transition:clip-path .55s cubic-bezier(.7,0,.25,1),opacity .45s ease}
+.iveil.open{clip-path:circle(150vmax at var(--x) var(--y))}
+.iveil.out{opacity:0}
+.iveil .vl{position:relative;width:88px;height:88px;border-radius:26px;background:url(/brand/icon.png) center/cover,var(--grad);
+box-shadow:0 20px 60px rgba(110,116,255,.55);transform:scale(.3) rotate(-25deg);opacity:0;transition:transform .6s cubic-bezier(.2,1.5,.4,1) .12s,opacity .3s .12s}
+.iveil.open .vl{transform:none;opacity:1}
+.iveil.out .vl{transform:scale(1.35);opacity:0;transition:transform .45s ease,opacity .35s ease}
+.iveil .vl:before,.iveil .vl:after{content:"";position:absolute;inset:-2px;border-radius:30px;border:2px solid rgba(143,149,255,.6);opacity:0}
+.iveil.open .vl:before{animation:ring 1s ease-out .3s}
+.iveil.open .vl:after{animation:ring 1s ease-out .5s}
+@keyframes ring{0%{opacity:.8;transform:scale(1)}100%{opacity:0;transform:scale(2.2)}}
+.land.lout{animation:landOut .45s cubic-bezier(.5,0,.75,0) forwards}
+@keyframes landOut{to{opacity:0;transform:scale(.93) translateY(-14px);filter:blur(6px)}}
+.land.lin{animation:landIn .6s cubic-bezier(.2,.9,.3,1) both}
+@keyframes landIn{from{opacity:0;transform:scale(1.05);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+.abox.ain{animation:boxIn .7s cubic-bezier(.2,.9,.25,1.05) .08s both}
+@keyframes boxIn{from{opacity:0;transform:translateY(46px) scale(.94);filter:blur(8px)}to{opacity:1;transform:none;filter:none}}
+.abox.ain>*{animation:fadeUp .5s cubic-bezier(.2,.9,.3,1) both}
+@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.abox.aout{animation:boxOut .4s cubic-bezier(.5,0,.75,0) forwards}
+@keyframes boxOut{to{opacity:0;transform:translateY(30px) scale(.95);filter:blur(6px)}}
+.auth .abg.fin{animation:abgIn .9s ease both}
+@keyframes abgIn{from{opacity:0}to{opacity:1}}
 /* desktop */
 @media(min-width:960px){
 body{padding:0 32px 48px 280px}
@@ -439,12 +465,46 @@ async function apost(path, body) {
   return d;
 }
 const A = {mode: "login", email: ""};
+let LASTPT = null, INTRO_BUSY = false;
+document.addEventListener("pointerdown", e => { LASTPT = [e.clientX, e.clientY]; }, true);
+function introSwap(render, back) {
+  const el = document.getElementById("auth");
+  const cur = el.classList.contains("on") && el.querySelector(back ? ".abox" : ".land");
+  const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!cur || reduce) return render();
+  if (INTRO_BUSY) return;
+  INTRO_BUSY = true;
+  const [x, y] = LASTPT || [innerWidth / 2, innerHeight / 2];
+  const v = document.createElement("div");
+  v.className = "iveil";
+  v.style.setProperty("--x", x + "px"); v.style.setProperty("--y", y + "px");
+  v.innerHTML = '<div class="vl"></div>';
+  document.body.appendChild(v);
+  cur.classList.add(back ? "aout" : "lout");
+  requestAnimationFrame(() => requestAnimationFrame(() => v.classList.add("open")));
+  return new Promise(res => setTimeout(async () => {
+    try { await render(); } finally {
+      const nxt = el.querySelector(back ? ".land" : ".abox"), bg = el.querySelector(".abg");
+      if (nxt) {
+        nxt.classList.add(back ? "lin" : "ain");
+        if (!back) [...nxt.children].forEach((c, i) => { c.style.animationDelay = (220 + i * 55) + "ms"; });
+      }
+      if (bg) bg.classList.add("fin");
+      v.classList.add("out");
+      setTimeout(() => { v.remove(); INTRO_BUSY = false; }, 600);
+      res();
+    }
+  }, 620));
+}
 async function showAuth(mode) {
   if (mode) A.mode = mode;
-  const ael = document.getElementById("auth"); ael.classList.add("on"); ael.scrollTop = 0;
   if (mode && ["/", "/login", "/signup"].includes(location.pathname)) setPath("/" + mode, true);
-  if (!CFG) { try { CFG = await (await fetch("/api/auth/config", {headers: hdrs()})).json(); } catch (e) { CFG = {}; } }
-  renderAuth();
+  const cfg = CFG ? null : fetch("/api/auth/config", {headers: hdrs()}).then(r => r.json()).catch(() => ({})).then(c => { CFG = c || {}; });
+  return introSwap(async () => {
+    const ael = document.getElementById("auth"); ael.classList.add("on"); ael.scrollTop = 0;
+    if (cfg) await cfg;
+    renderAuth();
+  });
 }
 function renderAuth() {
   const el = document.getElementById("auth"), m = A.mode;
@@ -1498,7 +1558,8 @@ async function doResetWallets(force) {
     if (err) err.innerHTML = esc(e.message) + (e.data && e.data.funds ? `<br><a href="#" style="color:var(--bad);font-weight:700" onclick="doResetWallets(true);return false">Reset anyway</a>` : "");
   }
 }
-function showLanding() {
+function showLanding() { return introSwap(renderLanding, true); }
+function renderLanding() {
   const el = document.getElementById("auth"); el.classList.add("on"); el.scrollTop = 0;
   const F = (icn, t, d) => `<div class="feat"><b>${ic(icn)}</b><h3>${t}</h3><p>${d}</p></div>`;
   const mrow = (sym, net, v, amt) => `<div class="item">${logo(sym)}<div class="grow"><div class="name">${sym}</div><div class="sub">${net}</div></div><div class="right"><div class="amt">${v}</div><div class="val">${amt}</div></div></div>`;
