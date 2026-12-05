@@ -155,6 +155,25 @@ padding:10px 18px calc(22px + env(safe-area-inset-bottom));transform:translateY(
 .page-h h3{font-size:20px;font-weight:800;flex:1;letter-spacing:-.3px;margin-left:6px}
 .field{width:100%;padding:14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;font-size:14px;outline:none}
 textarea.field{resize:none;min-height:72px;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px}
+.adr{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px 12px;transition:border-color .2s,box-shadow .2s}
+.adr:focus-within{border-color:rgba(110,116,255,.7);box-shadow:0 0 0 4px rgba(110,116,255,.12)}
+.adr.ok{border-color:rgba(22,199,132,.5)}.adr.bad{border-color:rgba(234,57,67,.6)}.adr.warn{border-color:rgba(245,165,36,.55)}
+.adr .ah{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);font-weight:600;margin-bottom:8px}
+.adr .net{display:inline-flex;align-items:center;gap:6px;background:var(--card3);padding:3px 9px 3px 3px;border-radius:999px;color:var(--text);font-size:11px;font-weight:700;white-space:nowrap}
+.adr .net img{width:18px;height:18px;border-radius:50%}
+.adr textarea{display:block;width:100%;border:0;background:transparent;color:var(--text);font:500 14px/1.5 "JetBrains Mono",ui-monospace,monospace;resize:none;outline:none;min-height:42px;word-break:break-all;padding:0;overflow:hidden}
+.adr textarea::placeholder{color:var(--dim);font-family:Inter,system-ui,sans-serif}
+.adr .tools{display:flex;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.adr .tools button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card2);color:var(--text);border-radius:10px;padding:7px 12px;font-weight:700;font-size:12px}
+.adr .tools button:active{transform:scale(.97)}
+.adr .tools button svg.i{width:15px;height:15px;color:#a5a9ff}
+.adr .tools .x{margin-left:auto;padding:7px 9px}.adr .tools .x svg.i{color:var(--muted)}
+.astat{display:flex;align-items:center;gap:6px;font-size:12px;margin:8px 4px 0;min-height:18px;color:var(--muted);line-height:1.4}
+.astat svg.i{width:14px;height:14px}.astat.ok{color:var(--good)}.astat.bad{color:var(--bad)}.astat.warn{color:#f5a524}
+.av{width:40px;height:40px;flex:none;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#fff;font-size:15px;text-transform:uppercase;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.av svg.i{width:18px;height:18px}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}.mono b{color:var(--text);font-weight:700}
+.apick .sub{color:var(--muted)}
 .label{font-size:12px;color:var(--muted);margin:16px 2px 8px;font-weight:600}
 .row2{display:flex;gap:8px;align-items:center}
 .row2 .field{flex:1}
@@ -393,7 +412,11 @@ const ICONS = {
   ext: '<path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>',
-  check: '<path d="m5 12 5 5 9-10"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  paste: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 10h6M9 14h4"/>',
+  scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M7 12h10"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>', warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
+  star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'
 };
 function ic(n) { return `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ICONS.info}</svg>`; }
@@ -972,6 +995,116 @@ async function doReset() {
   catch (e) { document.getElementById("rerr").textContent = e.message; }
 }
 
+// ---------- Address input
+const B58 = "[1-9A-HJ-NP-Za-km-z]", EVM_RX = /^0x[0-9a-fA-F]{40}$/;
+const ADDR_RULES = {
+  ETH: [EVM_RX, "Starts with 0x · 42 characters"], BSC: [EVM_RX, "Starts with 0x · 42 characters"],
+  OPBNB: [EVM_RX, "Starts with 0x · 42 characters"], POLYGON: [EVM_RX, "Starts with 0x · 42 characters"],
+  TRON: [new RegExp(`^T${B58}{33}$`), "Starts with T · 34 characters"],
+  SOLANA: [new RegExp(`^${B58}{32,44}$`), "32–44 letters and numbers"],
+  BTC: [new RegExp(`^(bc1[a-z0-9]{25,87}|BC1[A-Z0-9]{25,87}|[13]${B58}{25,34})$`), "Starts with bc1, 1 or 3"],
+  LTC: [new RegExp(`^(ltc1[a-z0-9]{25,87}|LTC1[A-Z0-9]{25,87}|[LM3]${B58}{26,33})$`), "Starts with ltc1, L or M"],
+  TON: [/^((EQ|UQ|kQ|0Q)[A-Za-z0-9_-]{46}|-?[01]:[0-9a-fA-F]{64})$/, "Starts with UQ or EQ · 48 characters"],
+};
+const NET_LABEL = {ETH: "Ethereum", BSC: "BNB Chain", OPBNB: "opBNB", POLYGON: "Polygon", TRON: "Tron", SOLANA: "Solana", BTC: "Bitcoin", LTC: "Litecoin", TON: "GRAM"};
+const ADR = {};
+function parseAddr(raw) {
+  let v = String(raw || "").trim(), memo = "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v) && !/^-?[01]:[0-9a-f]{64}$/i.test(v)) {
+    let rest = v.replace(/^[a-z][a-z0-9+.-]*:(\/\/)?/i, "").replace(/^transfer\//i, "");
+    const qi = rest.indexOf("?"), q = new URLSearchParams(qi >= 0 ? rest.slice(qi + 1) : "");
+    rest = qi >= 0 ? rest.slice(0, qi) : rest;
+    rest = rest.split("@")[0].split("/")[0];
+    v = q.get("address") || rest;
+    memo = q.get("text") || q.get("memo") || q.get("comment") || q.get("dt") || "";
+  }
+  return {address: v.replace(/\s+/g, ""), memo};
+}
+function addrNets(v) { return Object.keys(ADDR_RULES).filter(n => ADDR_RULES[n][0].test(v)); }
+function shortAddr(a, n) { n = n || 6; a = String(a || ""); return a.length > n * 2 + 3 ? `<b>${esc(a.slice(0, n))}</b>${esc(a.slice(n, n + 4))}…${esc(a.slice(-n - 4, -n))}<b>${esc(a.slice(-n))}</b>` : `<b>${esc(a)}</b>`; }
+function avatar(seed, text, icon) {
+  let h = 0; for (const c of String(seed)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `<div class="av" style="background:linear-gradient(135deg,hsl(${h},72%,58%),hsl(${(h + 50) % 360},70%,42%))">${icon ? ic(icon) : esc(String(text || "?").slice(0, 1))}</div>`;
+}
+function addrBox(o) {
+  ADR[o.id] = {...o, state: "", memo: ""};
+  const scan = tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.4") && tg.showScanQrPopup;
+  const chip = o.net ? `<span class="net"><img src="/logo/${esc(o.netSym || o.net)}.png" onerror="this.remove()">${esc(o.netName || NET_LABEL[o.net] || o.net)}</span>` : "";
+  return `<div class="adr" id="${o.id}_box"><div class="ah"><span>${esc(o.label || "Address")}</span>${chip}</div>
+    <textarea id="${o.id}" rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="${esc(o.placeholder || "Paste, scan or type an address")}" oninput="addrIn('${o.id}')">${esc(o.value || "")}</textarea>
+    <div class="tools"><button onclick="addrPaste('${o.id}')">${ic("paste")} Paste</button>
+      ${scan ? `<button onclick="addrScan('${o.id}')">${ic("scan")} Scan QR</button>` : ""}
+      <button class="x" id="${o.id}_x" onclick="addrSet('${o.id}','')" aria-label="Clear" style="display:none">${ic("x")}</button></div></div>
+    <div class="astat" id="${o.id}_st"></div>`;
+}
+function addrSet(id, raw) { const el = document.getElementById(id); if (!el) return; el.value = raw; addrIn(id); if (!raw) el.focus(); }
+async function addrPaste(id) {
+  haptic();
+  try { const t = await navigator.clipboard.readText(); if (t) { addrSet(id, t); return; } } catch (e) {}
+  if (tg && tg.readTextFromClipboard) { try { tg.readTextFromClipboard(t => t ? addrSet(id, t) : toast("Clipboard is empty")); return; } catch (e) {} }
+  const el = document.getElementById(id); el && el.focus(); toast("Long-press the box and tap Paste");
+}
+function addrScan(id) {
+  haptic(); const o = ADR[id] || {};
+  try { tg.showScanQrPopup({text: `Scan a ${o.netName || "wallet"} address QR`}, t => { addrSet(id, t); return true; }); } catch (e) { toast("Scanner not available"); }
+}
+function addrIn(id) {
+  const el = document.getElementById(id), o = ADR[id]; if (!el || !o) return;
+  if (/[:?]/.test(el.value) || /\s/.test(el.value.trim())) {
+    const p = parseAddr(el.value);
+    if (p.address !== el.value) { el.value = p.address; }
+    if (p.memo) { o.memo = p.memo; }
+  }
+  const v = el.value.trim();
+  el.style.height = "auto"; el.style.height = el.scrollHeight + "px";
+  document.getElementById(id + "_x").style.display = v ? "" : "none";
+  const rule = o.net && ADDR_RULES[o.net], name = o.netName || NET_LABEL[o.net] || "";
+  let state = "", text = "", icon = "info";
+  if (!v) text = rule ? rule[1] : (o.hint || "Paste, scan or type an address");
+  else if (rule && !rule[0].test(v)) {
+    const other = addrNets(v).filter(n => n !== o.net).map(n => NET_LABEL[n]);
+    state = "bad"; icon = "warn";
+    text = other.length ? `This looks like a ${esc(other[0])} address, not ${esc(name)}` : `Not a valid ${esc(name)} address`;
+  } else {
+    const own = (o.own || []).includes(v.toLowerCase()), saved = (o.saved || []).find(e => e.address.toLowerCase() === v.toLowerCase());
+    if (own) { state = "warn"; icon = "warn"; text = "This is your own wallet address"; }
+    else if (saved) { state = "ok"; icon = "star"; text = `Saved as <b>${esc(saved.label)}</b>`; }
+    else if (rule) { state = "ok"; icon = "check"; text = `Valid ${esc(name)} address`; }
+    else {
+      const nets = addrNets(v).map(n => NET_LABEL[n]);
+      if (nets.length) { state = "ok"; icon = "check"; text = `${esc(nets.slice(0, 4).join(" · "))} address`; }
+      else if (o.net) { state = "unknown"; text = "Double-check the address and network before sending"; }
+      else { state = "bad"; icon = "warn"; text = "Not an address Vex recognises"; }
+    }
+    if (o.memo && state !== "bad") text += ` · memo <b>${esc(o.memo.slice(0, 24))}</b> added`;
+  }
+  o.state = state;
+  document.getElementById(id + "_box").className = "adr " + (state === "unknown" ? "" : state);
+  const st = document.getElementById(id + "_st"); st.className = "astat " + (state === "unknown" ? "" : state); st.innerHTML = ic(icon) + `<span>${text}</span>`;
+  if (o.oninput) o.oninput(v, state, o.memo);
+}
+async function addrContext(id, net) {
+  try {
+    const [dep, book] = await Promise.all([api("/api/deposit").catch(() => null), net !== undefined ? api(`/api/addresses${net ? "?network=" + encodeURIComponent(net) : ""}`, true).catch(() => null) : null]);
+    const o = ADR[id]; if (!o) return book;
+    o.own = ((dep && dep.wallets) || []).map(w => String(w.address).toLowerCase());
+    if (book) o.saved = book.saved || [];
+    if (document.getElementById(id)) addrIn(id);
+    return book;
+  } catch (e) { return null; }
+}
+function addrPicks(book) {
+  const saved = (book.saved || []).map(e => ({kind: "saved", label: e.label, address: e.address}));
+  const known = new Set(saved.map(e => e.address.toLowerCase()));
+  const recent = (book.recent || []).filter(x => !known.has(String(x).toLowerCase())).map(x => ({kind: "recent", address: x}));
+  return {saved, recent};
+}
+function pickRow(p) {
+  return p.kind === "saved"
+    ? `${avatar(p.label, p.label)}<div class="grow"><div class="name">${esc(p.label)}</div><div class="sub mono">${shortAddr(p.address)}</div></div>${chev}`
+    : `${avatar(p.address, "", "clock")}<div class="grow"><div class="name mono">${shortAddr(p.address)}</div><div class="sub">Sent before</div></div>${chev}`;
+}
+
 // ---------- Send
 let S = {};
 function sendReset() { S = {step: "asset"}; }
@@ -991,17 +1124,22 @@ async function send() {
   const a = S.asset;
   if (st === "address") {
     view.innerHTML = page(`Send ${a.symbol}`, () => { sendReset(); send(); }, `
-      <div class="label">To (${esc(a.network_name)} address)</div>
-      <textarea class="field" id="saddr" placeholder="Paste or type the address">${esc(S.address || "")}</textarea>
-      <div class="err" id="serr"></div><button class="btn full" onclick="sendAddr()">Continue</button>
+      ${addrBox({id: "saddr", label: "Recipient", net: a.network, netName: a.network_name, netSym: a.network_symbol, value: S.address || "",
+        oninput: (v, st) => { const b = document.getElementById("sgo1"); if (b) b.disabled = !v || st === "bad"; document.getElementById("serr").textContent = ""; }})}
+      ${a.memo ? `<div class="hint" style="text-align:left;margin:4px 4px 0">Sending to an exchange? You'll add the memo / comment on the next step.</div>` : ""}
+      <div class="err" id="serr"></div><button class="btn full" id="sgo1" onclick="sendAddr()" disabled>Continue</button>
       <div id="sbook"></div>`);
-    try {
-      const d = await api(`/api/addresses?network=${encodeURIComponent(a.network)}`, true);
-      const picks = d.saved.map(e => ({label: "⭐ " + e.label, address: e.address})).concat((d.recent || []).map(x => ({label: "Recent", address: x})));
-      if (picks.length && S.step === "address") document.getElementById("sbook").innerHTML = `<div class="section"><span>Saved & recent</span></div>` +
-        listPick(picks, p => `<div class="logo"><div class="ph">${p.label.startsWith("⭐") ? "⭐" : "🕘"}</div></div><div class="grow"><div class="name">${esc(p.label)}</div><div class="sub">${esc(p.address)}</div></div>`,
-          p => { S.address = p.address; S.step = "amount"; send(); });
-    } catch (e) {}
+    addrIn("saddr");
+    const book = await addrContext("saddr", a.network);
+    if (book && S.step === "address" && tab === "send") {
+      const {saved, recent} = addrPicks(book), el = document.getElementById("sbook");
+      window._apick = p => { haptic(); S.address = p.address; S.step = "amount"; send(); };
+      window._aitems = saved.concat(recent);
+      const rows = list => list.map(p => `<button class="item apick" onclick="_apick(_aitems[${window._aitems.indexOf(p)}])">${pickRow(p)}</button>`).join("");
+      if (el) el.innerHTML = (saved.length ? `<div class="section"><span>Address book</span><span>${saved.length}</span></div><div class="list">${rows(saved)}</div>` : "") +
+        (recent.length ? `<div class="section"><span>Recent</span></div><div class="list">${rows(recent.slice(0, 5))}</div>` : "") +
+        (!saved.length && !recent.length ? `<div class="hint" style="margin-top:18px">Addresses you send to and save in Settings → Address book show up here.</div>` : "");
+    }
     return;
   }
   if (st === "amount") {
@@ -1060,8 +1198,10 @@ async function sendMax() {
   } catch (e) { btn.disabled = false; btn.textContent = "Max"; document.getElementById("serr").textContent = e.message; }
 }
 function sendAddr() {
-  const v = document.getElementById("saddr").value.trim();
+  const v = document.getElementById("saddr").value.trim(), o = ADR.saddr || {};
   if (!v) { document.getElementById("serr").textContent = "Enter an address."; return; }
+  if (o.state === "bad") { document.getElementById("serr").textContent = "Check the address — it doesn't match " + S.asset.network_name + "."; return; }
+  if (o.memo && S.asset.memo) S.memo = o.memo;
   S.address = v; S.step = "amount"; send();
 }
 function sendBody() {
@@ -1158,7 +1298,8 @@ async function swap() {
     ${W.from && W.to ? `
     <div class="kvbox" style="margin-top:12px" id="wquote">${swapQuoteRows()}</div>
     ${W.to.external ? "" : `<div class="list" style="margin-top:12px"><div class="srow"><span class="si">${ic("wallet")}</span><span class="t">Receive in my Vex wallet<small>${W.toCustom ? "Sending to another address" : "Your " + esc(W.to.network_name) + " wallet"}</small></span><button class="switch ${W.toCustom ? "" : "on"}" onclick="W.toCustom=!W.toCustom;swap()"></button></div></div>`}
-    ${needAddr ? `<div class="label">Receiving ${esc(W.to.symbol)} address on ${esc(W.to.network_name)}</div><textarea class="field" id="wdest" placeholder="Paste address" oninput="W.dest=this.value">${esc(W.dest || "")}</textarea>` : ""}
+    ${needAddr ? `<div style="margin-top:12px">${addrBox({id: "wdest", label: `Receiving ${W.to.symbol} address`, net: ADDR_RULES[W.to.network] ? W.to.network : null, netName: W.to.network_name, netSym: W.to.logo || W.to.network,
+        value: W.dest || "", hint: `Your ${W.to.symbol} address on ${W.to.network_name}`, oninput: (v, st, memo) => { W.dest = v; if (memo) { W.memo = memo; const m = document.getElementById("wmemo"); if (m) m.value = memo; } }})}</div>` : ""}
     ${needAddr && W.to.memo ? `<div class="label">${esc(W.to.memo)} (exchanges need it)</div><input class="field" id="wmemo" placeholder="Optional" value="${esc(W.memo || "")}" oninput="W.memo=this.value">` : ""}
     <div class="err" id="werr"></div><button class="btn full" id="wgo" onclick="swapConfirm()">Swap</button>`
     : `<div class="hint" style="margin-top:18px">Pick a token and its network on each side. Swaps run through ${esc(prov.name)}; rates include its fee.</div>`}`;
@@ -1200,6 +1341,7 @@ async function swapQuote() {
 }
 async function swapConfirm() {
   const err = document.getElementById("werr");
+  if (ADR.wdest && document.getElementById("wdest") && ADR.wdest.state === "bad") { err.textContent = "Check the receiving address."; return; }
   if (!Number(W.amount)) { err.textContent = "Enter an amount."; return; }
   if (!(await requirePin())) return;
   const btn = document.getElementById("wgo");
@@ -1454,13 +1596,14 @@ async function moreOpen(section) {
   if (section === "book") {
     const d = await api("/api/addresses", true);
     window._ab = d.saved;
-    view.innerHTML = page("Address book", back, `<div class="list">${d.saved.map((e, i) => `<div class="item"><div class="logo"><div class="ph">⭐</div></div>
-        <div class="grow"><div class="name">${esc(e.label)} <span class="tag">${esc(e.network_name)}</span></div><div class="sub">${esc(e.address)}</div></div>
+    view.innerHTML = page("Address book", back, `<div class="list">${d.saved.map((e, i) => `<div class="item">${avatar(e.label, e.label)}
+        <div class="grow"><div class="name">${esc(e.label)} <span class="tag">${esc(e.network_name)}</span></div><div class="sub mono">${shortAddr(e.address)}</div></div>
         <button class="pill" onclick="bookDel(${i})">Delete</button></div>`).join("") || '<div class="empty">No saved addresses yet.</div>'}</div>
       <div class="section"><span>Add address</span></div>
-      <input class="field" id="blabel" placeholder="Label, e.g. Binance" maxlength="24">
-      <textarea class="field" id="baddr" style="margin-top:8px" placeholder="Address"></textarea>
-      <div class="err" id="berr"></div><button class="btn full" onclick="bookAdd()">Save</button>`);
+      <input class="field" id="blabel" placeholder="Name, e.g. Binance or Mom" maxlength="24">
+      <div style="margin-top:10px">${addrBox({id: "baddr", label: "Address", hint: "Any supported network — Vex detects it"})}</div>
+      <div class="err" id="berr"></div><button class="btn full" onclick="bookAdd()">Save address</button>`);
+    addrIn("baddr"); addrContext("baddr");
   }
 }
 async function setPref(p) { haptic(); try { me = await post("/api/settings", p); setCurrency(me); dropBal(); moreOpen(); } catch (e) { toast(e.message); } }
