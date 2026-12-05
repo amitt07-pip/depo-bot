@@ -312,6 +312,21 @@ text-align:center;font:800 26px "JetBrains Mono",ui-monospace,monospace;outline:
 .aback{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:13px;font-weight:600;text-decoration:none;margin-bottom:10px}
 .aback svg.i{width:16px;height:16px}
 @media(min-width:900px){.lhero{grid-template-columns:.9fr 1.1fr;padding:56px 0 20px}.lhero h1{font-size:58px}.fgrid{grid-template-columns:repeat(3,1fr)}.hsteps{grid-template-columns:repeat(3,1fr)}}
+
+.abg{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:0}
+.abg:before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+background-size:44px 44px;-webkit-mask-image:radial-gradient(ellipse 70% 60% at 50% 40%,#000 30%,transparent 80%);mask-image:radial-gradient(ellipse 70% 60% at 50% 40%,#000 30%,transparent 80%)}
+.abg .gl{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;animation:drift 16s ease-in-out infinite alternate}
+.abg .g1{width:420px;height:420px;left:-120px;top:-100px;background:#6e74ff}
+.abg .g2{width:380px;height:380px;right:-120px;bottom:-80px;background:#8b5cf6;animation-delay:-5s}
+.abg .g3{width:260px;height:260px;left:55%;top:30%;background:#2dd4bf;opacity:.18;animation-delay:-9s}
+@keyframes drift{to{transform:translate(60px,40px) scale(1.15)}}
+.abg .coin{position:absolute;border-radius:50%;opacity:.75;box-shadow:0 12px 30px rgba(0,0,0,.45);animation:bob 8s ease-in-out infinite}
+.abg .coin.far{opacity:.35;filter:blur(1.5px)}
+@keyframes bob{50%{transform:translateY(-16px) rotate(8deg)}}
+.auth .abox,.auth .land{position:relative;z-index:1}
+.abox{background:rgba(21,25,34,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+@media(prefers-reduced-motion:reduce){.abg .gl,.abg .coin{animation:none}}
 /* desktop */
 @media(min-width:960px){
 body{padding:0 32px 48px 280px}
@@ -434,13 +449,20 @@ function renderAuth() {
     body = `<h3>Forgot password</h3><p class="hint">We'll email you a code to set a new one.</p>${field("aemail", "email", "Email", "email")}
       <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">Send code</button>${back}`;
   }
-  el.innerHTML = `<div class="abox"><a href="#" class="aback" onclick="if (['/login','/signup'].includes(location.pathname)) setPath('/', true); showLanding();return false">${ic("back")} Back</a>${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
+  el.innerHTML = authBg() + `<div class="abox"><a href="#" class="aback" onclick="if (['/login','/signup'].includes(location.pathname)) setPath('/', true); showLanding();return false">${ic("back")} Back</a>${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
   if (document.getElementById("otp")) { setupOtp(m === "verify"); resendTick(); }
   const np = document.querySelector('input[autocomplete="new-password"]'); if (np) np.addEventListener("input", () => pwMeter(np.value));
   const e = document.getElementById("aemail"); if (e) e.value = A.email;
   const w = document.getElementById("tgw"); if (w) tgWidget(w, onTgLogin);
   el.querySelectorAll("input").forEach(i => i.addEventListener("keydown", ev => { if (ev.key === "Enter") authSubmit(); }));
   const first = el.querySelector(m === "verify" || m === "reset" ? "#otp input" : "#aemail"); if (first && !("ontouchstart" in window)) first.focus();
+}
+
+function authBg() {
+  const C = [["usdt", 6, 12, 54, 0], ["btc", 82, 9, 60, -2], ["eth", 88, 44, 46, -4], ["bnb", 4, 58, 48, -6], ["sol", 14, 86, 40, -1, 1],
+    ["gram", 78, 80, 56, -3], ["trx", 46, 4, 34, -5, 1], ["usdc", 60, 92, 36, -7, 1], ["ltc", 28, 30, 30, -2.5, 1], ["matic", 68, 24, 32, -6.5, 1]];
+  return `<div class="abg"><i class="gl g1"></i><i class="gl g2"></i><i class="gl g3"></i>${C.map(([n, x, y, sz, dl, far]) =>
+    `<img class="coin${far ? " far" : ""}" src="/logo/${n}.png" alt="" style="left:${x}%;top:${y}%;width:${sz}px;height:${sz}px;animation-delay:${dl}s" onerror="this.remove()">`).join("")}</div>`;
 }
 function tgWidget(el, cb) {
   window.onTgAuth = cb;
