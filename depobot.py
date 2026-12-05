@@ -14834,6 +14834,9 @@ def _utc_iso(ts) -> str:
     return str(ts)[:19].replace(" ", "T") + "Z" if ts else ""
 
 
+MINI_PINNED_NETWORKS = ("BSC", "BTC", "TRON", "POLYGON", "SOLANA", "LTC", "TON")
+
+
 def _mini_asset(asset) -> str:
     return "GRAM" if str(asset or "").upper() in ("TON", "TONCOIN") else str(asset or "")
 
@@ -14918,6 +14921,12 @@ class MiniAppAPI:
             for sym, amount, value in res:
                 if amount and amount > 0:
                     rows.append((w["network"], sym, Decimal(str(amount)), value))
+        held = {(net, _mini_asset(sym)) for net, sym, _, _ in rows}
+        loaded = {w["network"] for w, res in zip(wallets, results) if not isinstance(res, Exception)}
+        for net in MINI_PINNED_NETWORKS:
+            sym = NETWORKS.get(net, {}).get("symbol")
+            if sym and net in loaded and (net, _mini_asset(sym)) not in held:
+                rows.append((net, sym, Decimal(0), None))
         need = sorted({sym for _, sym, _, value in rows if value is None})
         code = db.get_currency(user_id)
         symbol = CURRENCIES[code]
@@ -14929,13 +14938,19 @@ class MiniAppAPI:
         )
         holdings, total = [], Decimal(0)
         for net, sym, amount, value in rows:
-            value = Decimal(str(value)) if value is not None else amount * Decimal(str(prices.get(sym, 0) or 0))
+            if value is not None:
+                value = Decimal(str(value))
+                unit = value / amount if amount else Decimal(0)
+            else:
+                unit = Decimal(str(prices.get(sym, 0) or 0))
+                value = amount * unit
             value *= rate
+            unit *= rate
             total += value
             info = _mini_net(net)
             change = PriceFetcher.change_24h(sym)
             holdings.append({"symbol": _mini_asset(sym), **info, "amount": dec_str(amount),
-                             "value": f"{value:.2f}",
+                             "value": f"{value:.2f}", "price": f"{unit:.8f}",
                              "change_24h": round(change, 2) if change is not None else None,
                              "native": _mini_asset(sym) == _mini_asset(info["network_symbol"])})
         holdings.sort(key=lambda h: Decimal(h["value"]), reverse=True)

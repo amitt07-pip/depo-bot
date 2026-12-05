@@ -642,7 +642,7 @@ let HIDE = false, homeSeg = "tokens", _hold = [];
 try { HIDE = localStorage.getItem("vex_hide") === "1"; } catch (e) {}
 const M = v => HIDE ? cur.symbol + "••••" : money(v);
 function toggleHide() { HIDE = !HIDE; try { localStorage.setItem("vex_hide", HIDE ? "1" : "0"); } catch (e) {} haptic(); const d = cache["/api/balances"] || savedBalances(); if (d && tab === "balances") renderBalances(d, false); }
-function unitOf(h) { return Number(h.amount) ? h.value / h.amount : 0; }
+function unitOf(h) { return h.price != null ? Number(h.price) : Number(h.amount) ? h.value / h.amount : 0; }
 function fmtAmt(a) { const n = Number(a); if (!isFinite(n)) return esc(a); return n.toLocaleString("en-US", {maximumFractionDigits: n >= 1000 ? 2 : n >= 1 ? 4 : 6}); }
 function homeTab(k) { haptic(); homeSeg = k; const d = cache["/api/balances"] || savedBalances(); if (d) renderBalances(d, false); }
 function renderBalances(d, updating) {
