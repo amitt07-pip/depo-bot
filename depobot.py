@@ -8,6 +8,7 @@ import sqlite3
 import logging
 import hashlib
 import base64
+import gzip
 import asyncio
 import time
 import aiohttp
@@ -16031,6 +16032,32 @@ async def _gift_image(bot, sticker) -> str:
     return f"/gift/{name}"
 
 
+async def _gift_anim(bot, sticker) -> str:
+    """Local URL of a gift's animation: Lottie JSON (unzipped from .tgs) or WEBM video, downloaded once."""
+    if not sticker or not (sticker.is_animated or sticker.is_video):
+        return ""
+    name = re.sub(r"[^A-Za-z0-9_-]", "", sticker.file_unique_id) + ("-a" if sticker.is_animated else "-v")
+    path = os.path.join(gift_dir(), name)
+    if not os.path.exists(path):
+        async with _GIFT_SEM:
+            data = bytes(await (await bot.get_file(sticker.file_id)).download_as_bytearray())
+        if sticker.is_animated:
+            data = gzip.GzipFile(fileobj=io.BytesIO(data)).read(4_000_000) if data[:2] == b"\x1f\x8b" else data
+            json.loads(data)
+        with open(path + ".tmp", "wb") as fh:
+            fh.write(data)
+        os.replace(path + ".tmp", path)
+    return f"/gift/{name}"
+
+
+async def _gift_media(bot, sticker) -> tuple:
+    img, anim = await asyncio.gather(_gift_image(bot, sticker), _gift_anim(bot, sticker), return_exceptions=True)
+    for err in (img, anim):
+        if isinstance(err, Exception):
+            logger.warning(f"Gift media failed: {err}")
+    return ("" if isinstance(img, Exception) else img), ("" if isinstance(anim, Exception) else anim)
+
+
 def _sender(user) -> str:
     if not user:
         return ""
@@ -16041,12 +16068,9 @@ async def _gift_item(bot, g, link: dict) -> dict:
     unique = g.type == "unique"
     gift = g.gift
     sticker = gift.model.sticker if unique and gift.model else getattr(gift, "sticker", None)
-    try:
-        img = await _gift_image(bot, sticker)
-    except Exception as e:
-        logger.warning(f"Gift image failed: {e}")
-        img = ""
-    d = {"id": g.owned_gift_id, "unique": unique, "img": img, "emoji": getattr(sticker, "emoji", "") or "🎁",
+    img, anim = await _gift_media(bot, sticker)
+    d = {"id": g.owned_gift_id, "unique": unique, "img": img, "anim": anim,
+         "video": bool(anim and sticker.is_video), "emoji": getattr(sticker, "emoji", "") or "🎁",
          "date": _ist_date(g.send_date), "from": _sender(g.sender_user), "saved": bool(g.is_saved)}
     if unique:
         colors = gift.backdrop.colors if gift.backdrop else None
@@ -16056,7 +16080,9 @@ async def _gift_item(bot, g, link: dict) -> dict:
                  model=[gift.model.name, _rarity(gift.model)] if gift.model else None,
                  symbol=[gift.symbol.name, _rarity(gift.symbol)] if gift.symbol else None,
                  backdrop=[gift.backdrop.name, _rarity(gift.backdrop)] if gift.backdrop else None,
-                 colors=["#%06x" % colors.center_color, "#%06x" % colors.edge_color] if colors else None,
+                 colors=["#%06x" % colors.center_color, "#%06x" % colors.edge_color,
+                         "#%06x" % colors.symbol_color] if colors else None,
+                 pattern=(await _gift_media(bot, gift.symbol.sticker))[0] if gift.symbol else "",
                  can_transfer=bool(g.can_be_transferred and link["can_transfer"] and not locked),
                  transfer_stars=g.transfer_star_count or 0, next_transfer=_ist_date(nxt) if locked else "")
     else:

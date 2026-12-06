@@ -108,7 +108,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     _FILES = {"/og.png": (_BRAND, "og.png"), "/favicon.png": (_BRAND, "icon.png"),
               "/apple-touch-icon.png": (_BRAND, "icon-180.png"), "/icon-512.png": (_BRAND, "icon-512.png"),
               "/brand/icon.png": (_BRAND, "icon.png"),
-              "/demo.mp4": (_BRAND, "demo.mp4"), "/demo.jpg": (_BRAND, "demo.jpg"),
+              "/demo.mp4": (_BRAND, "demo.mp4"), "/lottie.js": (os.path.join(_HERE, "assets", "js"), "lottie_light.min.js"), "/demo.jpg": (_BRAND, "demo.jpg"),
               "/fonts/Inter.ttf": (os.path.join(_HERE, "assets", "fonts"), "Inter.ttf"),
               "/fonts/JetBrainsMono.ttf": (os.path.join(_HERE, "assets", "fonts"), "JetBrainsMono.ttf")}
 
@@ -141,7 +141,8 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             raise web.HTTPNotFound()
         with open(path, "rb") as fh:
             head = fh.read(12)
-        ctype = ("image/webp" if head[8:12] == b"WEBP" else "image/png" if head.startswith(b"\x89PNG")
+        ctype = ("application/json" if name.endswith("-a") else "video/webm" if name.endswith("-v")
+                 else "image/webp" if head[8:12] == b"WEBP" else "image/png" if head.startswith(b"\x89PNG")
                  else "image/jpeg")
         return web.FileResponse(path, headers={"Content-Type": ctype, "Cache-Control": "public, max-age=604800"})
 
