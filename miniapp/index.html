@@ -222,6 +222,32 @@ textarea.field{resize:none;min-height:72px;font-family:"JetBrains Mono",ui-monos
 .ahead .bv{color:var(--muted);font-size:14px;margin-top:4px}
 .pricecard{display:flex;justify-content:space-between;align-items:center;margin-top:16px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
 .pricecard small{display:block;color:var(--muted);font-size:12px;margin-bottom:3px}.pricecard b{font-size:17px}
+.mkt{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 16px 12px;overflow:hidden}
+.mkt .mh{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.mkt small{display:block;color:var(--muted);font-size:12px;margin-bottom:3px}
+.mkt .mp{font-size:24px;font-weight:800;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.mkt .mc{display:inline-flex;align-items:center;gap:6px;margin-top:4px;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+.mkt .mc i{font-style:normal;color:var(--muted);font-weight:600}
+.mkt .mt{color:var(--muted);font-size:12px;text-align:right;min-height:16px;white-space:nowrap}
+.chart{position:relative;height:180px;margin:12px -16px 0;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.chart svg{display:block;width:100%;height:100%;overflow:visible}
+.chart .cl{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .cx{stroke:rgba(255,255,255,.25);stroke-width:1;stroke-dasharray:3 3}
+.chart .cb{stroke:rgba(255,255,255,.12);stroke-width:1;stroke-dasharray:2 4}
+.chart .lbl{fill:var(--dim);font-size:10px;font-weight:600}
+.chart.ld svg{opacity:.35;transition:opacity .2s}
+.chart .csk{position:absolute;inset:20px 16px;border-radius:12px;background:linear-gradient(90deg,var(--card2),var(--card3),var(--card2));background-size:200% 100%;animation:sk 1.2s linear infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.chart .cempty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:13px}
+.chart path.cl{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);animation:draw .9s ease forwards}
+.chart path.ca{opacity:0;animation:afade .9s ease .2s forwards}
+@keyframes draw{to{stroke-dashoffset:0}}@keyframes afade{to{opacity:1}}
+.rng{display:flex;gap:4px;background:var(--bg2);border-radius:12px;padding:3px;margin-top:10px}
+.rng button{flex:1;border:0;background:transparent;color:var(--muted);font-weight:700;font-size:12px;padding:7px 0;border-radius:9px}
+.rng button.on{background:var(--card3);color:var(--text)}
+.mstats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.mstats small{margin-bottom:2px}.mstats b{font-size:13px;font-variant-numeric:tabular-nums}
+.mstats div:nth-child(2){text-align:center}.mstats div:last-child{text-align:right}
 /* swap */
 .swapbox{position:relative;display:flex;flex-direction:column;gap:6px}
 .swc{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px}
@@ -789,8 +815,11 @@ function assetOpen(i) {
       <button class="act" onclick="assetGo('send')"><b>${ic("send")}</b>Send</button>
       <button class="act" onclick="assetGo('swap')"><b>${ic("swap")}</b>Swap</button>
       <button class="act" onclick="copyAssetAddr()"><b>${ic("copy")}</b>Address</button></div>
-    <div class="pricecard"><div><small>${esc(h.symbol)} price</small><b>${price(unit)}</b></div>
-      <div style="text-align:right"><small>24h change</small><b class="${c == null ? "" : c >= 0 ? "pos" : "neg"}">${c == null ? "—" : pct(c)}</b></div></div>
+    <div class="mkt"><div class="mh"><div><small>${esc(h.symbol)} price</small><div class="mp" id="mp">${price(unit)}</div>
+        <div class="mc ${c == null ? "" : c >= 0 ? "pos" : "neg"}" id="mc">${c == null ? "—" : pct(c)} <i>24h</i></div></div><div class="mt" id="mtip"></div></div>
+      <div class="chart ld" id="chart"><div class="csk"></div></div>
+      <div class="rng" id="mrng">${[["1d", "1D"], ["7d", "1W"], ["30d", "1M"], ["365d", "1Y"]].map(([r, t]) => `<button data-r="${r}" class="${r === CH.range ? "on" : ""}" onclick="haptic();loadChart(${esc(JSON.stringify(h.symbol))},'${r}')">${t}</button>`).join("")}</div>
+      <div class="mstats"><div><small>Low</small><b id="mlo">—</b></div><div><small>High</small><b id="mhi">—</b></div><div><small>Change</small><b id="mch">—</b></div></div></div>
     <div class="section"><span>Details</span></div>
     <div class="kvbox"><div class="kv"><span>Network</span><span>${esc(h.network_name)}</span></div>
       <div class="kv"><span>Type</span><span>${h.native ? "Native coin" : "Token on " + esc(h.network_name)}</span></div>
@@ -798,6 +827,7 @@ function assetOpen(i) {
       <div class="kv"><span>Holdings value</span><span>${M(h.value)}</span></div></div>
     <div class="section"><span>Activity</span></div><div id="aact"><div class="list">${skeleton(2)}</div></div>`;
   scrollTo(0, 0);
+  CH.unit = unit; CH.c24 = c; loadChart(h.symbol, CH.range);
   api("/api/deposit").then(d => {
     const w = (d.wallets || []).find(x => x.network === h.network); window._aaddr = w ? w.address : "";
     const el = document.getElementById("aaddr");
@@ -810,6 +840,90 @@ function assetOpen(i) {
     if (el) el.innerHTML = `<div class="list">${historyItems.slice(0, 10).map(txRow).join("") || `<div class="empty">No ${esc(h.symbol)} transactions yet.</div>`}</div>`;
   }).catch(() => {});
 }
+const CH = {range: "1d", sym: null, d: null, cache: {}};
+const RNG_LABEL = {"1d": "24h", "7d": "1W", "30d": "1M", "365d": "1Y"};
+async function loadChart(sym, rng) {
+  CH.sym = sym; CH.range = rng;
+  document.querySelectorAll("#mrng button").forEach(b => b.classList.toggle("on", b.dataset.r === rng));
+  const box = document.getElementById("chart"); if (!box) return;
+  const key = sym + "|" + rng + "|" + cur.code, hit = CH.cache[key];
+  let d = hit && Date.now() - hit.t < 60000 ? hit.d : null;
+  if (!d) {
+    box.classList.add("ld");
+    try { d = await api(`/api/chart?symbol=${encodeURIComponent(sym)}&range=${rng}`, true); CH.cache[key] = {d, t: Date.now()}; }
+    catch (e) { d = {points: []}; }
+  }
+  if (CH.sym !== sym || CH.range !== rng || !document.getElementById("chart")) return;
+  CH.d = d; drawChart(true);
+}
+function chartTime(t) {
+  const x = new Date(t), r = CH.range;
+  return r === "1d" ? x.toLocaleString("en-IN", {...IST, hour: "numeric", minute: "2-digit", hour12: true})
+    : r === "365d" ? x.toLocaleDateString("en-IN", {...IST, day: "numeric", month: "short", year: "numeric"})
+    : x.toLocaleString("en-IN", {...IST, day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true});
+}
+function chartHead(i) {
+  const pts = CH.d.points, mp = document.getElementById("mp"), mc = document.getElementById("mc"), tip = document.getElementById("mtip");
+  if (!mp) return;
+  if (i == null) {
+    const ch = CH.d.change;
+    mp.textContent = price(CH.unit || pts[pts.length - 1][1]);
+    mc.className = "mc " + (ch == null ? "" : ch >= 0 ? "pos" : "neg");
+    mc.innerHTML = `${ch == null ? "—" : pct(ch)} <i>${RNG_LABEL[CH.range]}</i>`;
+    tip.textContent = "";
+    return;
+  }
+  const [t, v] = pts[i], ch = pts[0][1] ? (v / pts[0][1] - 1) * 100 : 0;
+  mp.textContent = price(v);
+  mc.className = "mc " + (ch >= 0 ? "pos" : "neg");
+  mc.innerHTML = `${pct(ch)} <i>${RNG_LABEL[CH.range]}</i>`;
+  tip.textContent = chartTime(t);
+}
+function drawChart(animate) {
+  const box = document.getElementById("chart"); if (!box || !CH.d) return;
+  box.classList.remove("ld");
+  const pts = CH.d.points || [];
+  if (pts.length < 2) { box.innerHTML = '<div class="cempty">Chart not available for this coin</div>'; chartStats(); return; }
+  const W = box.clientWidth || 360, H = box.clientHeight || 180, pt = 14, pb = 18;
+  const vs = pts.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || hi * 0.01 || 1;
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+  const X = t => (t - t0) / ((t1 - t0) || 1) * W, Y = v => pt + (1 - (v - lo) / span) * (H - pt - pb);
+  const up = vs[vs.length - 1] >= vs[0], col = up ? "#16c784" : "#ea3943";
+  const line = pts.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join("");
+  const iHi = vs.indexOf(hi), iLo = vs.indexOf(lo);
+  const lab = (i, above) => { const x = Math.min(Math.max(X(pts[i][0]), 30), W - 30); return `<text class="lbl" x="${x}" y="${above ? Y(vs[i]) - 6 : Y(vs[i]) + 13}" text-anchor="middle">${esc(price(vs[i]))}</text>`; };
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".28"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    <line class="cb" x1="0" x2="${W}" y1="${Y(vs[0]).toFixed(1)}" y2="${Y(vs[0]).toFixed(1)}"/>
+    <path class="${animate ? "ca" : ""}" d="${line}L${W},${H}L0,${H}Z" fill="url(#cg)"/>
+    <path class="cl" d="${line}" stroke="${col}"/>
+    ${lab(iHi, true)}${lab(iLo, false)}
+    <g id="cx" style="display:none"><line class="cx" y1="0" y2="${H}"/><circle r="9" fill="${col}" opacity=".2"/><circle r="4.5" fill="${col}" stroke="#fff" stroke-width="2"/></g></svg>`;
+  const path = box.querySelector("path.cl");
+  if (animate) { const len = Math.ceil(path.getTotalLength()); path.style.setProperty("--len", len); } else path.style.animation = "none";
+  const g = box.querySelector("#cx"), svg = box.querySelector("svg");
+  let last = -1;
+  const move = e => {
+    const r = svg.getBoundingClientRect(), x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+    const t = t0 + Math.min(Math.max(x / r.width, 0), 1) * (t1 - t0);
+    let i = 0; for (let k = 1; k < pts.length; k++) if (Math.abs(pts[k][0] - t) < Math.abs(pts[i][0] - t)) i = k;
+    const px = X(pts[i][0]), py = Y(vs[i]);
+    g.style.display = ""; g.querySelector("line").setAttribute("x1", px); g.querySelector("line").setAttribute("x2", px);
+    g.querySelectorAll("circle").forEach(c => { c.setAttribute("cx", px); c.setAttribute("cy", py); });
+    if (i !== last) { last = i; chartHead(i); if (e.pointerType === "touch" || e.touches) haptic("soft"); }
+  };
+  const leave = () => { g.style.display = "none"; last = -1; chartHead(null); };
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move);
+  svg.addEventListener("pointerleave", leave); svg.addEventListener("pointerup", e => { if (e.pointerType !== "mouse") leave(); });
+  svg.addEventListener("pointercancel", leave);
+  chartHead(null); chartStats();
+}
+function chartStats() {
+  const d = CH.d || {}, set = (id, v, cls) => { const el = document.getElementById(id); if (el) { el.textContent = v; el.className = cls || ""; } };
+  set("mlo", d.low != null ? price(d.low) : "—"); set("mhi", d.high != null ? price(d.high) : "—");
+  set("mch", d.change != null ? pct(d.change) : "—", d.change == null ? "" : d.change >= 0 ? "pos" : "neg");
+}
+addEventListener("resize", () => { if (document.getElementById("chart") && CH.d) drawChart(false); });
 function copyAssetAddr() { if (window._aaddr) copyText(window._aaddr, "Address copied"); else toast("Loading address…"); }
 let depPreset = null;
 async function assetGo(t) {

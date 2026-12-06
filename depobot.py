@@ -2734,7 +2734,8 @@ def address_explorer_url(network: str, address: str) -> str:
 COINGECKO_IDS = {
     "ETH": "ethereum",
     "BNB": "binancecoin",
-    "MATIC": "matic-network",
+    "MATIC": "polygon-ecosystem-token",
+    "POL": "polygon-ecosystem-token",
     "SOL": "solana",
     "TRX": "tron",
     "LTC": "litecoin",
@@ -2926,6 +2927,47 @@ async def user_money(user_id) -> tuple:
     """(code, symbol, rate from USD) for the user's display currency."""
     code = db.get_currency(user_id) if user_id else "USD"
     return code, CURRENCIES[code], await fx_rate(code)
+
+
+CHART_RANGES = {"1d": (1, 120), "7d": (7, 600), "30d": (30, 1800), "365d": (365, 3600)}
+_CHART_CACHE: dict = {}
+_CHART_INFLIGHT: dict = {}
+
+
+async def market_chart(asset: str, rng: str) -> list:
+    """[[ms, usd], ...] for an asset over a range from CoinGecko, cached; stale data if the API fails."""
+    asset = "TON" if str(asset).upper() in ("GRAM", "TONCOIN") else str(asset).upper()
+    cg_id = COINGECKO_IDS.get(asset)
+    if not cg_id or rng not in CHART_RANGES:
+        return []
+    days, ttl = CHART_RANGES[rng]
+    key = (cg_id, days)
+    hit = _CHART_CACHE.get(key)
+    if hit and time.time() - hit[1] < ttl:
+        return hit[0]
+    if key not in _CHART_INFLIGHT:
+        async def fetch():
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"https://api.coingecko.com/api/v3/coins/{cg_id}/market_chart",
+                                       params={"vs_currency": "usd", "days": str(days)},
+                                       timeout=aiohttp.ClientTimeout(total=8)) as resp:
+                    if resp.status != 200:
+                        raise RuntimeError(f"CoinGecko chart HTTP {resp.status}")
+                    pts = [(int(t), float(v)) for t, v in (await resp.json()).get("prices", []) if v]
+            step = max(1, -(-len(pts) // 160))
+            pts = pts[::step] + ([pts[-1]] if pts and (len(pts) - 1) % step else [])
+            _CHART_CACHE[key] = (pts, time.time())
+            return pts
+        _CHART_INFLIGHT[key] = asyncio.ensure_future(fetch())
+    task = _CHART_INFLIGHT[key]
+    try:
+        return await asyncio.shield(task)
+    except Exception as e:
+        logger.warning(f"Market chart {asset} {rng}: {e}")
+        return hit[0] if hit else []
+    finally:
+        if task.done():
+            _CHART_INFLIGHT.pop(key, None)
 
 
 def fmt_money(value, symbol: str = "$") -> str:
@@ -14982,6 +15024,18 @@ class MiniAppAPI:
     @staticmethod
     async def history(user_id: int) -> dict:
         return await asyncio.to_thread(_mini_history, user_id)
+
+    @staticmethod
+    async def chart(user_id: int, query: dict) -> dict:
+        rng = query.get("range") if query.get("range") in CHART_RANGES else "1d"
+        code, symbol, rate = await user_money(user_id)
+        pts = await market_chart(query.get("symbol", ""), rng)
+        r = float(rate or 1)
+        out = [[t, round(v * r, 10)] for t, v in pts]
+        vals = [v for _, v in out]
+        return {"range": rng, "currency": code, "symbol": symbol, "points": out,
+                "high": max(vals) if vals else None, "low": min(vals) if vals else None,
+                "change": round((vals[-1] / vals[0] - 1) * 100, 2) if len(vals) > 1 and vals[0] else None}
 
     @staticmethod
     async def settings(user_id: int, body: dict) -> dict:
