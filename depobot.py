@@ -3029,6 +3029,12 @@ class WalletDatabase:
             "backup_verified INTEGER NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
         )
         cursor.execute(
+            "CREATE TABLE IF NOT EXISTS bio_creds (user_id INTEGER NOT NULL, cred_id TEXT NOT NULL, "
+            "kind TEXT NOT NULL, secret TEXT NOT NULL, alg INTEGER NOT NULL DEFAULT 0, "
+            "sign_count INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+            "PRIMARY KEY (user_id, cred_id))"
+        )
+        cursor.execute(
             "CREATE TABLE IF NOT EXISTS phrase_messages (user_id INTEGER NOT NULL, message_id INTEGER NOT NULL, "
             "PRIMARY KEY (user_id, message_id))"
         )
@@ -3560,6 +3566,44 @@ class WalletDatabase:
         conn = sqlite3.connect(self.db_path)
         conn.execute("UPDATE user_pins SET failed = ?, locked_until = ? WHERE user_id = ?",
                      (failed, locked_until, user_id))
+        conn.commit()
+        conn.close()
+
+    def add_bio(self, user_id: int, cred_id: str, kind: str, secret: str, alg: int = 0):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("INSERT OR REPLACE INTO bio_creds (user_id, cred_id, kind, secret, alg) VALUES (?, ?, ?, ?, ?)",
+                     (user_id, cred_id, kind, secret, alg))
+        conn.commit()
+        conn.close()
+
+    def get_bio(self, user_id: int, cred_id: str):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            row = conn.execute("SELECT kind, secret, alg, sign_count FROM bio_creds WHERE user_id = ? AND cred_id = ?",
+                               (user_id, cred_id)).fetchone()
+        finally:
+            conn.close()
+        return {"kind": row[0], "secret": row[1], "alg": row[2], "sign_count": row[3]} if row else None
+
+    def bio_ids(self, user_id: int) -> list:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            return [r[0] for r in conn.execute("SELECT cred_id FROM bio_creds WHERE user_id = ?", (user_id,))]
+        finally:
+            conn.close()
+
+    def bio_sign_count(self, user_id: int, cred_id: str, count: int):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE bio_creds SET sign_count = ? WHERE user_id = ? AND cred_id = ?", (count, user_id, cred_id))
+        conn.commit()
+        conn.close()
+
+    def delete_bio(self, user_id: int, cred_id: str = None):
+        conn = sqlite3.connect(self.db_path)
+        if cred_id is None:
+            conn.execute("DELETE FROM bio_creds WHERE user_id = ?", (user_id,))
+        else:
+            conn.execute("DELETE FROM bio_creds WHERE user_id = ? AND cred_id = ?", (user_id, cred_id))
         conn.commit()
         conn.close()
 
@@ -15072,7 +15116,96 @@ def pin_status(user_id: int) -> dict:
         "backup_verified": bool(row and row["backup_verified"]),
         "has_phrase": bool(db.get_phrase(user_id)),
         "locked_for": max(0, int(row["locked_until"] - time.time())) if row else 0,
+        "bio": db.bio_ids(user_id) if row else [],
     }
+
+
+_BIO_CHALLENGES: dict = {}
+
+
+def _b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _unb64u(text) -> bytes:
+    text = str(text or "")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _take_challenge(user_id: int, purpose: str, client_data: bytes, ctype: str, origin: str) -> dict:
+    """Parsed clientDataJSON if it answers this user's latest `purpose` challenge from `origin`; else None."""
+    entry = _BIO_CHALLENGES.pop(user_id, None)
+    try:
+        cd = json.loads(client_data)
+    except Exception:
+        return None
+    if not entry or entry[1] != purpose or entry[2] < time.time() or not origin:
+        return None
+    if cd.get("type") != ctype or cd.get("origin") != origin:
+        return None
+    if not secrets.compare_digest(_unb64u(cd.get("challenge")), entry[0]):
+        return None
+    return cd
+
+
+def _webauthn_verify(public_key: bytes, alg: int, signature: bytes, message: bytes) -> bool:
+    from Crypto.Hash import SHA256
+    from Crypto.PublicKey import ECC, RSA
+    from Crypto.Signature import DSS, eddsa, pkcs1_15
+    try:
+        if alg == -7:
+            DSS.new(ECC.import_key(public_key), "fips-186-3", encoding="der").verify(SHA256.new(message), signature)
+        elif alg == -257:
+            pkcs1_15.new(RSA.import_key(public_key)).verify(SHA256.new(message), signature)
+        elif alg == -8:
+            eddsa.new(ECC.import_key(public_key), "rfc8032").verify(message, signature)
+        else:
+            return False
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def _bio_check(user_id: int, bio: dict, origin: str) -> bool:
+    cred = db.get_bio(user_id, str(bio.get("id") or "")[:200])
+    if not cred or cred["kind"] != bio.get("kind"):
+        return False
+    try:
+        if cred["kind"] == "tg":
+            token = str(bio.get("token") or "")
+            return bool(token) and secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), cred["secret"])
+        client_data, auth_data = _unb64u(bio.get("client_data")), _unb64u(bio.get("auth_data"))
+        if not _take_challenge(user_id, "pay", client_data, "webauthn.get", origin) or len(auth_data) < 37:
+            return False
+        if auth_data[:32] != hashlib.sha256(urlparse(origin).hostname.encode()).digest() or (auth_data[32] & 5) != 5:
+            return False
+        if not _webauthn_verify(_unb64u(cred["secret"]), cred["alg"], _unb64u(bio.get("signature")),
+                                auth_data + hashlib.sha256(client_data).digest()):
+            return False
+        count = int.from_bytes(auth_data[33:37], "big")
+        if count and count <= cred["sign_count"]:
+            return False
+        if count:
+            db.bio_sign_count(user_id, bio["id"], count)
+        return True
+    except Exception as e:
+        logger.warning(f"Biometric check for {user_id} failed: {e}")
+        return False
+
+
+async def check_auth(user_id: int, body: dict) -> str:
+    """Like check_pin, but also accepts a biometric/passkey proof in body["bio"]."""
+    bio = body.get("bio")
+    if not isinstance(bio, dict):
+        return await check_pin(user_id, body.get("pin"))
+    row = db.get_pin(user_id)
+    if not row:
+        return "Set a PIN first."
+    if row["locked_until"] > time.time():
+        return f"Too many wrong tries. Try again in {int((row['locked_until'] - time.time()) // 60) + 1} min."
+    if _bio_check(user_id, bio, body.get("_origin", "")):
+        return None
+    return "Biometric check failed. Enter your PIN."
 
 
 def _pin_failure(user_id: int, row: dict) -> str:
@@ -15449,7 +15582,7 @@ async def app_send_review(user_id: int, body: dict) -> dict:
 
 
 async def app_send_confirm(user_id: int, body: dict) -> dict:
-    err = await check_pin(user_id, body.get("pin"))
+    err = await check_auth(user_id, body)
     if err:
         return {"error": err, "pin_error": True}
     lock = _APP_LOCKS.setdefault(user_id, asyncio.Lock())
@@ -15581,7 +15714,7 @@ async def app_swap_quote(user_id: int, body: dict) -> dict:
 
 
 async def app_swap_confirm(user_id: int, body: dict) -> dict:
-    err = await check_pin(user_id, body.get("pin"))
+    err = await check_auth(user_id, body)
     if err:
         return {"error": err, "pin_error": True}
     lock = _APP_LOCKS.setdefault(user_id, asyncio.Lock())
@@ -15817,6 +15950,55 @@ async def app_pin_reset(user_id: int, body: dict) -> dict:
     if not _valid_pin(body.get("pin")):
         return {"error": "The PIN must be 6 digits."}
     await store_pin(user_id, body["pin"])
+    db.delete_bio(user_id)
+    return await app_me(user_id)
+
+
+async def app_bio_challenge(user_id: int, body: dict) -> dict:
+    purpose = "enable" if body.get("purpose") == "enable" else "pay"
+    if purpose == "enable":
+        err = await check_pin(user_id, body.get("pin"))
+        if err:
+            return {"error": err, "pin_error": True}
+    challenge = secrets.token_bytes(32)
+    _BIO_CHALLENGES[user_id] = (challenge, purpose, time.time() + 180)
+    return {"challenge": _b64u(challenge), "user": _b64u(str(user_id).encode())}
+
+
+async def app_bio_enable(user_id: int, body: dict) -> dict:
+    kind = body.get("kind")
+    if kind == "tg":
+        device = str(body.get("id") or "").strip()
+        if not 4 <= len(device) <= 200:
+            return {"error": "This device can't use biometrics."}
+        err = await check_pin(user_id, body.get("pin"))
+        if err:
+            return {"error": err, "pin_error": True}
+        token = secrets.token_urlsafe(32)
+        db.add_bio(user_id, device, "tg", hashlib.sha256(token.encode()).hexdigest())
+        return {**(await app_me(user_id)), "token": token}
+    if kind != "webauthn":
+        return {"error": "Unknown biometric type."}
+    cred_id, alg = str(body.get("id") or ""), int(body.get("alg") or 0)
+    try:
+        public_key = _unb64u(body.get("public_key"))
+        ok = (_take_challenge(user_id, "enable", _unb64u(body.get("client_data")), "webauthn.create",
+                              body.get("_origin", "")) is not None)
+    except Exception:
+        ok = False
+    if not ok or not 8 <= len(cred_id) <= 200 or alg not in (-7, -8, -257) or not public_key:
+        return {"error": "Couldn't set up the passkey. Try again."}
+    from Crypto.PublicKey import ECC, RSA
+    try:
+        (RSA if alg == -257 else ECC).import_key(public_key)
+    except (ValueError, TypeError, IndexError):
+        return {"error": "This passkey type isn't supported."}
+    db.add_bio(user_id, cred_id, "webauthn", _b64u(public_key), alg)
+    return await app_me(user_id)
+
+
+async def app_bio_disable(user_id: int, body: dict) -> dict:
+    db.delete_bio(user_id, str(body.get("id") or "")[:200])
     return await app_me(user_id)
 
 
@@ -15864,7 +16046,8 @@ for _name, _fn in {
     "swap_quote": app_swap_quote, "swap_confirm": app_swap_confirm, "addresses": app_addresses,
     "addressbook": app_addressbook, "pin_set": app_pin_set, "pin_reset": app_pin_reset,
     "phrase": app_phrase, "backup_verify": app_backup_verify, "wallets_reset": app_wallets_reset,
-    "username": app_username,
+    "username": app_username, "bio_challenge": app_bio_challenge, "bio_enable": app_bio_enable,
+    "bio_disable": app_bio_disable,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 

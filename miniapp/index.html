@@ -453,6 +453,7 @@ const ICONS = {
   eyeoff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7c1.7 0 3.2-.5 4.5-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
   chev: '<path d="m9 6 6 6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', back: '<path d="m15 6-6 6 6 6"/>',
+  finger: '<path d="M12 10a2 2 0 0 0-2 2c0 1-.1 2.5-.26 4"/><path d="M14 13.1c0 2.4 0 6.4-1 8.9"/><path d="M17.3 21c.1-.6.4-2.3.5-3"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M21.8 16c.2-2 .1-5.4 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .3-2"/><path d="M8.6 22c.2-.7.5-1.3.6-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m17 6 3 3"/><path d="m14 9 2 2"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
@@ -1138,6 +1139,94 @@ async function withPin(title, fn) {
     }
   }
 }
+// ---------- Biometrics: Telegram Face ID / fingerprint in the Mini App, a passkey on the website
+const BM = tg && tg.BiometricManager && tg.isVersionAtLeast && tg.isVersionAtLeast("7.2") ? tg.BiometricManager : null;
+const bmReady = BM ? new Promise(res => { try { BM.init(() => res()); } catch (e) { res(); } setTimeout(res, 2500); }) : Promise.resolve();
+let webBio = null;
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = t => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((t.length + 3) % 4)), c => c.charCodeAt(0));
+const passkeyKey = () => "vex_passkey_" + (WHO ? WHO.user_id : "");
+async function bioInfo() {
+  if (BM) {
+    await bmReady;
+    if (!BM.isInited || !BM.isBiometricAvailable) return null;
+    return {kind: "tg", id: BM.deviceId, label: BM.biometricType === "face" ? "Face ID" : BM.biometricType === "finger" ? "Fingerprint" : "Biometrics"};
+  }
+  if (tg) return null;
+  if (webBio === null) { try { webBio = !!(window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { webBio = false; } }
+  return webBio ? {kind: "webauthn", id: localStorage.getItem(passkeyKey()) || "", label: "Fingerprint / Face (passkey)"} : null;
+}
+function bioOn(b) { return !!(b && b.id && me && (me.bio || []).includes(b.id) && (b.kind !== "tg" || BM.isBiometricTokenSaved)); }
+async function enableBio() {
+  haptic();
+  const b = await bioInfo();
+  if (!b) return toast("Not available on this device");
+  if (b.kind === "tg") {
+    if (!BM.isAccessGranted) {
+      const ok = await new Promise(r => BM.requestAccess({reason: "Confirm payments in Vex with " + b.label}, r));
+      if (!ok) { if (BM.isAccessRequested) { toast("Allow biometrics for Vex in Telegram"); BM.openSettings(); } return; }
+    }
+    const r = await withPin("Turn on " + b.label, pin => post("/api/bio/enable", {kind: "tg", id: b.id, pin}));
+    if (!r) return;
+    const saved = await new Promise(res => BM.updateBiometricToken(r.token, res));
+    delete r.token;
+    if (!saved) { me = await post("/api/bio/disable", {id: b.id}).catch(() => me); return toast("Couldn't save it on this device"); }
+    me = r;
+  } else {
+    let ch = null;
+    if (!(await withPin("Turn on passkey", async pin => (ch = await post("/api/bio/challenge", {purpose: "enable", pin}))))) return;
+    try {
+      const nm = me.username ? "@" + me.username : (WHO && WHO.email) || "Vex wallet";
+      const cred = await navigator.credentials.create({publicKey: {
+        challenge: unb64u(ch.challenge), rp: {name: "Vex Wallet", id: location.hostname},
+        user: {id: unb64u(ch.user), name: nm, displayName: nm},
+        pubKeyCredParams: [-7, -8, -257].map(alg => ({type: "public-key", alg})),
+        authenticatorSelection: {authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged"},
+        timeout: 60000, attestation: "none"}});
+      const resp = cred.response, pk = resp.getPublicKey && resp.getPublicKey();
+      if (!pk) throw new Error("This browser can't make a passkey for Vex.");
+      const id = b64u(cred.rawId);
+      me = await post("/api/bio/enable", {kind: "webauthn", id, public_key: b64u(pk), alg: resp.getPublicKeyAlgorithm(), client_data: b64u(resp.clientDataJSON)});
+      localStorage.setItem(passkeyKey(), id);
+    } catch (e) { if (e.name !== "NotAllowedError" && e.name !== "AbortError") toast(e.message || "Couldn't set it up"); return; }
+  }
+  toast(b.label + " is on"); moreOpen("security");
+}
+async function disableBio() {
+  haptic();
+  const b = await bioInfo();
+  if (!b) return;
+  me = await post("/api/bio/disable", {id: b.id});
+  if (b.kind === "tg") BM.updateBiometricToken("", () => {}); else localStorage.removeItem(passkeyKey());
+  toast(b.label + " is off"); moreOpen("security");
+}
+async function bioProof(title) {
+  const b = await bioInfo();
+  if (!bioOn(b)) return null;
+  try {
+    if (b.kind === "tg") {
+      const [ok, token] = await new Promise(r => BM.authenticate({reason: title}, (ok, token) => r([ok, token])));
+      return ok && token ? {kind: "tg", id: b.id, token} : null;
+    }
+    const ch = await post("/api/bio/challenge", {purpose: "pay"});
+    const a = await navigator.credentials.get({publicKey: {challenge: unb64u(ch.challenge), rpId: location.hostname,
+      allowCredentials: [{type: "public-key", id: unb64u(b.id)}], userVerification: "required", timeout: 60000}});
+    return {kind: "webauthn", id: b.id, client_data: b64u(a.response.clientDataJSON),
+            auth_data: b64u(a.response.authenticatorData), signature: b64u(a.response.signature)};
+  } catch (e) { return null; }
+}
+async function withAuth(title, fn) {
+  const bio = await bioProof(title);
+  if (bio) {
+    try { return await fn({bio}); }
+    catch (e) {
+      if (!(e.data && e.data.pin_error)) throw e;
+      toast(e.message);
+      if (/Try again in/.test(e.message)) return null;
+    }
+  }
+  return withPin(title, pin => fn({pin}));
+}
 async function setupPin() {
   haptic();
   for (;;) {
@@ -1395,7 +1484,7 @@ async function sendConfirm() {
   if (!(await requirePin())) return;
   const btn = document.getElementById("sgo");
   try {
-    const r = await withPin("Confirm send", pin => { btn.disabled = true; btn.textContent = "Sending…"; return post("/api/send/confirm", {...sendBody(), amount: S.review.amount, pin}); });
+    const r = await withAuth("Confirm send", auth => { btn.disabled = true; btn.textContent = "Sending…"; return post("/api/send/confirm", {...sendBody(), amount: S.review.amount, ...auth}); });
     if (!r) { btn.disabled = false; btn.textContent = "Confirm & Send"; return; }
     S.result = r; S.step = "done"; dropBal(); delete cache["/api/history"]; send();
   } catch (e) { btn.disabled = false; btn.textContent = "Confirm & Send"; document.getElementById("serr").textContent = e.message; }
@@ -1522,7 +1611,7 @@ async function swapConfirm() {
   const body = {provider: W.provider, from: [W.from.asset, W.from.network], to: [W.to.asset, W.to.network], amount: W.amount,
     dest_address: (W.to.external || W.toCustom) ? (W.dest || "").trim() : "", dest_memo: (W.memo || "").trim()};
   try {
-    const r = await withPin(`Swap ${W.amount} ${W.from.symbol}`, pin => { btn.disabled = true; btn.textContent = "Swapping…"; return post("/api/swap/confirm", {...body, pin}); });
+    const r = await withAuth(`Swap ${W.amount} ${W.from.symbol}`, auth => { btn.disabled = true; btn.textContent = "Swapping…"; return post("/api/swap/confirm", {...body, ...auth}); });
     if (!r) { btn.disabled = false; btn.textContent = "Swap"; return; }
     W.result = r; W.step = "done"; dropBal(); delete cache["/api/history"]; swap();
   } catch (e) { btn.disabled = false; btn.textContent = "Swap"; err.textContent = e.message; }
@@ -1762,9 +1851,12 @@ async function moreOpen(section) {
     return;
   }
   if (section === "security") {
+    const bi = me.has_pin ? await bioInfo() : null, bon = bioOn(bi);
     view.innerHTML = page("Security", back, `<div class="list">
       <button class="item" onclick="${me.has_pin ? "changePin()" : "setupPin()"}"><div class="logo"><div class="ph">🔒</div></div><div class="grow"><div class="name">${me.has_pin ? "Change PIN" : "Set a PIN"}</div><div class="sub">Needed for sends, swaps and your phrase</div></div></button>
       ${me.has_pin ? `<button class="item" onclick="forgotPin()"><div class="logo"><div class="ph">↺</div></div><div class="grow"><div class="name">Forgot PIN</div><div class="sub">Reset it with your recovery phrase</div></div></button>` : ""}</div>
+      ${bi ? `<div class="section"><span>Biometrics</span></div><div class="list"><div class="srow"><span class="si">${ic("finger")}</span><span class="t">Use ${esc(bi.label)}<small>Confirm sends and swaps without typing your PIN</small></span><button class="switch ${bon ? "on" : ""}" onclick="${bon ? "disableBio()" : "enableBio()"}"></button></div></div>
+      <div class="hint" style="margin-top:8px">Your PIN still works any time, and is needed for your recovery phrase.</div>` : ""}
       <div class="hint" style="margin-top:12px">5 wrong PINs lock the app for 15 minutes.</div>`);
     return;
   }

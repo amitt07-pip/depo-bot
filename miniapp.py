@@ -153,7 +153,10 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     def jpost(fn):
         async def wrapped(request):
             user = user_of(request)
-            return respond(await fn(user["id"], await _body(request)))
+            body = await _body(request)
+            if isinstance(body, dict):
+                body["_origin"] = origin(request)
+            return respond(await fn(user["id"], body))
         return wrapped
 
     def jget(fn):
@@ -244,7 +247,9 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
                        ("send/confirm", "send_confirm"), ("swap/quote", "swap_quote"),
                        ("swap/confirm", "swap_confirm"), ("addressbook", "addressbook"), ("pin/set", "pin_set"),
                        ("pin/reset", "pin_reset"), ("phrase", "phrase"), ("backup/verify", "backup_verify"),
-                       ("wallets/reset", "wallets_reset"), ("username", "username")):
+                       ("wallets/reset", "wallets_reset"), ("username", "username"),
+                       ("bio/challenge", "bio_challenge"), ("bio/enable", "bio_enable"),
+                       ("bio/disable", "bio_disable")):
         if hasattr(api, name):
             app.router.add_post(f"/api/{path}", jpost(getattr(api, name)))
     return app
