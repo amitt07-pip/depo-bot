@@ -34,12 +34,14 @@ from telegram import (
 )
 from telegram.warnings import PTBUserWarning
 warnings.filterwarnings("ignore", message=r".*per_message=False", category=PTBUserWarning)
+from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     ApplicationHandlerStop,
     CommandHandler,
     CallbackQueryHandler,
     ContextTypes,
+    BusinessConnectionHandler,
     ConversationHandler,
     Defaults,
     MessageHandler,
@@ -3029,6 +3031,12 @@ class WalletDatabase:
             "backup_verified INTEGER NOT NULL DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
         )
         cursor.execute(
+            "CREATE TABLE IF NOT EXISTS business_links (user_id INTEGER PRIMARY KEY, conn_id TEXT NOT NULL, "
+            "enabled INTEGER NOT NULL DEFAULT 0, can_view INTEGER NOT NULL DEFAULT 0, "
+            "can_transfer INTEGER NOT NULL DEFAULT 0, can_convert INTEGER NOT NULL DEFAULT 0, "
+            "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+        )
+        cursor.execute(
             "CREATE TABLE IF NOT EXISTS bio_creds (user_id INTEGER NOT NULL, cred_id TEXT NOT NULL, "
             "kind TEXT NOT NULL, secret TEXT NOT NULL, alg INTEGER NOT NULL DEFAULT 0, "
             "sign_count INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
@@ -3568,6 +3576,34 @@ class WalletDatabase:
                      (failed, locked_until, user_id))
         conn.commit()
         conn.close()
+
+    def set_business(self, user_id: int, conn_id: str, enabled: bool, can_view: bool, can_transfer: bool,
+                     can_convert: bool):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("INSERT OR REPLACE INTO business_links (user_id, conn_id, enabled, can_view, can_transfer, "
+                     "can_convert) VALUES (?, ?, ?, ?, ?, ?)",
+                     (user_id, conn_id, int(enabled), int(can_view), int(can_transfer), int(can_convert)))
+        conn.commit()
+        conn.close()
+
+    def get_business(self, user_id: int):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            row = conn.execute("SELECT conn_id, enabled, can_view, can_transfer, can_convert FROM business_links "
+                               "WHERE user_id = ?", (user_id,)).fetchone()
+        finally:
+            conn.close()
+        return dict(zip(("conn_id", "enabled", "can_view", "can_transfer", "can_convert"), row)) if row else None
+
+    def user_by_username(self, username: str):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            self._profile_table(conn)
+            row = conn.execute("SELECT user_id FROM user_profiles WHERE username = ? COLLATE NOCASE",
+                               (username,)).fetchone()
+        finally:
+            conn.close()
+        return row[0] if row else None
 
     def add_bio(self, user_id: int, cred_id: str, kind: str, secret: str, alg: int = 0):
         conn = sqlite3.connect(self.db_path)
@@ -15954,6 +15990,213 @@ async def app_pin_reset(user_id: int, body: dict) -> dict:
     return await app_me(user_id)
 
 
+_GIFT_CACHE: dict = {}
+_GIFT_SEM = asyncio.Semaphore(6)
+
+
+def gift_dir() -> str:
+    path = os.path.join(os.path.dirname(os.path.abspath(db.db_path)), "gift_cache")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _ist_date(dt) -> str:
+    if not dt:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return (dt.astimezone(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%d %b %Y, %I:%M %p IST")
+
+
+def _rarity(part) -> str:
+    rpm = getattr(part, "rarity_per_mille", 0) or 0
+    return f"{rpm / 10:g}%" if rpm else str(getattr(part, "rarity", "") or "").replace("_", " ").title()
+
+
+async def _gift_image(bot, sticker) -> str:
+    """Local URL of a gift's still picture (the sticker thumbnail), downloaded once into gift_dir()."""
+    if not sticker:
+        return ""
+    src = sticker.thumbnail or (None if sticker.is_animated or sticker.is_video else sticker)
+    if not src:
+        return ""
+    name = re.sub(r"[^A-Za-z0-9_-]", "", src.file_unique_id)
+    path = os.path.join(gift_dir(), name)
+    if not os.path.exists(path):
+        async with _GIFT_SEM:
+            data = await (await bot.get_file(src.file_id)).download_as_bytearray()
+        with open(path + ".tmp", "wb") as fh:
+            fh.write(bytes(data))
+        os.replace(path + ".tmp", path)
+    return f"/gift/{name}"
+
+
+def _sender(user) -> str:
+    if not user:
+        return ""
+    return "@" + user.username if user.username else (user.full_name or "")
+
+
+async def _gift_item(bot, g, link: dict) -> dict:
+    unique = g.type == "unique"
+    gift = g.gift
+    sticker = gift.model.sticker if unique and gift.model else getattr(gift, "sticker", None)
+    try:
+        img = await _gift_image(bot, sticker)
+    except Exception as e:
+        logger.warning(f"Gift image failed: {e}")
+        img = ""
+    d = {"id": g.owned_gift_id, "unique": unique, "img": img, "emoji": getattr(sticker, "emoji", "") or "🎁",
+         "date": _ist_date(g.send_date), "from": _sender(g.sender_user), "saved": bool(g.is_saved)}
+    if unique:
+        colors = gift.backdrop.colors if gift.backdrop else None
+        nxt = g.next_transfer_date
+        locked = bool(nxt and (nxt if nxt.tzinfo else nxt.replace(tzinfo=timezone.utc)) > datetime.now(timezone.utc))
+        d.update(name=gift.base_name, number=gift.number, url=f"https://t.me/nft/{gift.name}",
+                 model=[gift.model.name, _rarity(gift.model)] if gift.model else None,
+                 symbol=[gift.symbol.name, _rarity(gift.symbol)] if gift.symbol else None,
+                 backdrop=[gift.backdrop.name, _rarity(gift.backdrop)] if gift.backdrop else None,
+                 colors=["#%06x" % colors.center_color, "#%06x" % colors.edge_color] if colors else None,
+                 can_transfer=bool(g.can_be_transferred and link["can_transfer"] and not locked),
+                 transfer_stars=g.transfer_star_count or 0, next_transfer=_ist_date(nxt) if locked else "")
+    else:
+        d.update(name="Gift", stars=gift.star_count or 0, text=g.text or "", limited=bool(gift.total_count),
+                 convert=(g.convert_star_count or 0) if link["can_convert"] and not g.was_refunded else 0,
+                 can_transfer=False)
+    return d
+
+
+async def app_gifts(user_id: int, query: dict = None) -> dict:
+    query = query or {}
+    bot = MINI_APP.get("bot")
+    base = {"telegram": user_id > 0, "connected": False, "bot": getattr(bot, "username", "") or ""}
+    link = db.get_business(user_id) if user_id > 0 else None
+    if not link or not link["enabled"]:
+        return base
+    if not link["can_view"]:
+        return {**base, "connected": True, "can_view": False}
+    hit = _GIFT_CACHE.get(user_id)
+    if hit and time.time() - hit[1] < 60 and not query.get("fresh"):
+        return hit[0]
+    try:
+        owned = await bot.get_business_account_gifts(link["conn_id"], limit=100)
+        stars = await bot.get_business_account_star_balance(link["conn_id"])
+    except TelegramError as e:
+        logger.warning(f"Gifts for {user_id}: {e}")
+        if "connection" in str(e).lower() and ("invalid" in str(e).lower() or "not found" in str(e).lower()):
+            db.set_business(user_id, link["conn_id"], False, False, False, False)
+            return base
+        return {"error": "Couldn't load your gifts from Telegram. Try again."}
+    items = await asyncio.gather(*(_gift_item(bot, g, link) for g in owned.gifts if g.owned_gift_id))
+    out = {**base, "connected": True, "can_view": True, "can_transfer": bool(link["can_transfer"]),
+           "stars": stars.amount, "total": owned.total_count, "gifts": list(items)}
+    _GIFT_CACHE[user_id] = (out, time.time())
+    return out
+
+
+def _gift_error(e) -> str:
+    text = str(e)
+    for key, msg in (("STARGIFT_TRANSFER_TOO_EARLY", "This gift can't be sent yet. Try again later."),
+                     ("BALANCE_TOO_LOW", "Not enough Stars in your Telegram account for the transfer fee."),
+                     ("USER_ID_INVALID", "That Telegram account can't receive gifts."),
+                     ("PEER_ID_INVALID", "That person needs to have opened Telegram in the last 24 hours."),
+                     ("chat not found", "That person needs to have opened Telegram in the last 24 hours."),
+                     ("BOT_ACCESS_FORBIDDEN", "Vex isn't allowed to do this. Check its gift permissions in Telegram."),
+                     ("NOT_ENOUGH_RIGHTS", "Vex isn't allowed to do this. Check its gift permissions in Telegram.")):
+        if key.lower() in text.lower():
+            return msg
+    return "Telegram refused the request: " + text[:120]
+
+
+async def _owned_gift(user_id: int, gift_id: str):
+    data = await app_gifts(user_id, {"fresh": 1})
+    if data.get("error"):
+        return data, None
+    return data, next((g for g in data.get("gifts", []) if g["id"] == gift_id), None)
+
+
+async def app_gift_transfer(user_id: int, body: dict) -> dict:
+    err = await check_auth(user_id, body)
+    if err:
+        return {"error": err, "pin_error": True}
+    link = db.get_business(user_id) if user_id > 0 else None
+    if not link or not link["enabled"] or not link["can_transfer"]:
+        return {"error": "Allow Vex to transfer gifts in Telegram Business → Chatbots first."}
+    to = str(body.get("to") or "").strip().lstrip("@")
+    if re.fullmatch(r"\d{5,15}", to):
+        target = int(to)
+    elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{2,19}", to):
+        target = db.user_by_username(to)
+        if not target:
+            return {"error": f"No Vex user is called @{to}. Use their Telegram ID instead."}
+        if target < 0:
+            return {"error": f"@{to} hasn't connected Telegram to Vex yet."}
+    else:
+        return {"error": "Enter a Vex username or a Telegram ID."}
+    if target == user_id:
+        return {"error": "That's your own account."}
+    data, gift = await _owned_gift(user_id, str(body.get("id") or ""))
+    if data.get("error"):
+        return data
+    if not gift or not gift.get("can_transfer"):
+        return {"error": "This gift can't be sent right now."}
+    try:
+        await MINI_APP["bot"].transfer_gift(link["conn_id"], gift["id"], target,
+                                            star_count=gift.get("transfer_stars") or None)
+    except TelegramError as e:
+        return {"error": _gift_error(e)}
+    logger.info(f"User {user_id} sent gift {gift['id']} to {target}")
+    _GIFT_CACHE.pop(user_id, None)
+    return {**(await app_gifts(user_id, {"fresh": 1})), "sent": True}
+
+
+async def app_gift_convert(user_id: int, body: dict) -> dict:
+    err = await check_auth(user_id, body)
+    if err:
+        return {"error": err, "pin_error": True}
+    link = db.get_business(user_id) if user_id > 0 else None
+    if not link or not link["enabled"] or not link["can_convert"]:
+        return {"error": "Allow Vex to convert gifts to Stars in Telegram Business → Chatbots first."}
+    data, gift = await _owned_gift(user_id, str(body.get("id") or ""))
+    if data.get("error"):
+        return data
+    if not gift or not gift.get("convert"):
+        return {"error": "This gift can't be converted to Stars."}
+    try:
+        await MINI_APP["bot"].convert_gift_to_stars(link["conn_id"], gift["id"])
+    except TelegramError as e:
+        return {"error": _gift_error(e)}
+    _GIFT_CACHE.pop(user_id, None)
+    return {**(await app_gifts(user_id, {"fresh": 1})), "converted": gift["convert"]}
+
+
+async def business_connection_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    bc = update.business_connection
+    if not bc or not bc.user:
+        return
+    rights = bc.rights
+    flags = [bool(rights and getattr(rights, n, False)) for n in
+             ("can_view_gifts_and_stars", "can_transfer_and_upgrade_gifts", "can_convert_gifts_to_stars")]
+    db.set_business(bc.user.id, bc.id, bool(bc.is_enabled), *flags)
+    _GIFT_CACHE.pop(bc.user.id, None)
+    logger.info(f"Business connection for {bc.user.id}: enabled={bc.is_enabled} rights={flags}")
+    if not bc.is_enabled:
+        text = "Vex is disconnected from your Telegram account. Your gifts no longer show in the app."
+    elif not flags[0]:
+        text = ("Vex is connected, but can't see your gifts yet. In Telegram Business → Chatbots → Vex, "
+                "allow access to gifts and Stars.")
+    else:
+        text = "🎁 Your Telegram gifts are now in Vex."
+    markup = None
+    if bc.is_enabled and MINI_APP_URL.startswith("https://"):
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton(
+            "🎁 Open gifts", web_app=WebAppInfo(url=MINI_APP_URL.rstrip("/") + "/gifts"))]])
+    try:
+        await context.bot.send_message(bc.user_chat_id, text, reply_markup=markup)
+    except TelegramError as e:
+        logger.info(f"Couldn't tell {bc.user.id} about the business connection: {e}")
+
+
 async def app_bio_challenge(user_id: int, body: dict) -> dict:
     purpose = "enable" if body.get("purpose") == "enable" else "pay"
     if purpose == "enable":
@@ -16047,7 +16290,8 @@ for _name, _fn in {
     "addressbook": app_addressbook, "pin_set": app_pin_set, "pin_reset": app_pin_reset,
     "phrase": app_phrase, "backup_verify": app_backup_verify, "wallets_reset": app_wallets_reset,
     "username": app_username, "bio_challenge": app_bio_challenge, "bio_enable": app_bio_enable,
-    "bio_disable": app_bio_disable,
+    "bio_disable": app_bio_disable, "gifts": app_gifts, "gift_transfer": app_gift_transfer,
+    "gift_convert": app_gift_convert, "gift_dir": gift_dir,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 
@@ -16252,6 +16496,7 @@ def main():
     )
 
     application.add_handler(TypeHandler(Update, track_update_user), group=-1)
+    application.add_handler(BusinessConnectionHandler(business_connection_update))
     application.add_handler(CommandHandler("app", app_command))
     application.add_handler(CommandHandler("currency", currency_command))
     application.add_handler(CommandHandler("addressbook", addressbook_command))
@@ -16714,7 +16959,7 @@ def main():
 
     logger.info("Starting Vex bot with enhanced UI...")
     application.run_polling(
-        allowed_updates=["message", "callback_query", "my_chat_member"],
+        allowed_updates=["message", "callback_query", "my_chat_member", "business_connection"],
         drop_pending_updates=True
     )
 

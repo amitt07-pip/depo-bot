@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 from urllib.parse import parse_qsl
 
@@ -132,6 +133,18 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
+    async def gift_image(request):
+        name = request.match_info["name"]
+        folder = api.gift_dir() if hasattr(api, "gift_dir") else None
+        path = os.path.join(folder, name) if folder and re.fullmatch(r"[A-Za-z0-9_-]{4,80}", name) else None
+        if not path or not os.path.exists(path):
+            raise web.HTTPNotFound()
+        with open(path, "rb") as fh:
+            head = fh.read(12)
+        ctype = ("image/webp" if head[8:12] == b"WEBP" else "image/png" if head.startswith(b"\x89PNG")
+                 else "image/jpeg")
+        return web.FileResponse(path, headers={"Content-Type": ctype, "Cache-Control": "public, max-age=604800"})
+
     @web.middleware
     async def security_headers(request, handler):
         resp = await handler(request)
@@ -231,16 +244,17 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             app.router.add_post(f"/api/auth/{name.replace('telegram_login', 'telegram')}", auth_post(name, cookie))
     app.router.add_get("/", index)
     app.router.add_get("/logo/{sym}.png", logo)
+    app.router.add_get("/gift/{name}", gift_image)
     for path in _FILES:
         app.router.add_get(path, static_file)
     app.router.add_get("/manifest.webmanifest", manifest)
-    app.router.add_get(r"/{page:(send|swap|activity|receive|settings|token|login|signup)(/[^?#]*)?}", index)
+    app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|login|signup)(/[^?#]*)?}", index)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))
     for path, name in (("me", "me"), ("wallets", "wallets"), ("send/assets", "send_assets"),
                        ("addresses", "addresses"), ("swap/options", "swap_options"),
-                       ("chart", "chart")):
+                       ("chart", "chart"), ("gifts", "gifts")):
         if hasattr(api, name):
             app.router.add_get(f"/api/{path}", jget(getattr(api, name)))
     for path, name in (("settings", "settings"), ("wallets/generate", "generate"), ("send/review", "send_review"),
@@ -249,7 +263,8 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
                        ("pin/reset", "pin_reset"), ("phrase", "phrase"), ("backup/verify", "backup_verify"),
                        ("wallets/reset", "wallets_reset"), ("username", "username"),
                        ("bio/challenge", "bio_challenge"), ("bio/enable", "bio_enable"),
-                       ("bio/disable", "bio_disable")):
+                       ("bio/disable", "bio_disable"), ("gifts/transfer", "gift_transfer"),
+                       ("gifts/convert", "gift_convert")):
         if hasattr(api, name):
             app.router.add_post(f"/api/{path}", jpost(getattr(api, name)))
     return app
