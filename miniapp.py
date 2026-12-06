@@ -255,7 +255,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     app.router.add_get("/api/history", handler(api.history))
     for path, name in (("me", "me"), ("wallets", "wallets"), ("send/assets", "send_assets"),
                        ("addresses", "addresses"), ("swap/options", "swap_options"),
-                       ("chart", "chart"), ("gifts", "gifts")):
+                       ("chart", "chart"), ("gifts", "gifts"), ("nfts", "nfts")):
         if hasattr(api, name):
             app.router.add_get(f"/api/{path}", jget(getattr(api, name)))
     for path, name in (("settings", "settings"), ("wallets/generate", "generate"), ("send/review", "send_review"),
@@ -265,7 +265,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
                        ("wallets/reset", "wallets_reset"), ("username", "username"),
                        ("bio/challenge", "bio_challenge"), ("bio/enable", "bio_enable"),
                        ("bio/disable", "bio_disable"), ("gifts/transfer", "gift_transfer"),
-                       ("gifts/convert", "gift_convert")):
+                       ("gifts/convert", "gift_convert"), ("nfts/send", "nft_send")):
         if hasattr(api, name):
             app.router.add_post(f"/api/{path}", jpost(getattr(api, name)))
     return app

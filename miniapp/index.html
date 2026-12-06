@@ -209,6 +209,7 @@ textarea.field{resize:none;min-height:72px;font-family:"JetBrains Mono",ui-monos
 .gift.u{border-color:transparent}.gift.u small{color:rgba(255,255,255,.75)}
 .ghero{border-radius:20px;height:210px;display:grid;place-items:center;margin:4px 0 14px;background:var(--card2)}.ghero .emo{font-size:90px}
 .star{display:inline-block;width:.95em;height:.95em;vertical-align:-.12em;color:#f5b301}
+.sec{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:6px 2px 10px}
 .gbar{display:flex;align-items:center;justify-content:space-between;margin:2px 2px 12px;color:var(--muted);font-size:13px}.gbar b{color:var(--text)}
 .gsteps{counter-reset:s;margin:14px 0 4px;padding:0;list-style:none;text-align:left}.gsteps li{counter-increment:s;position:relative;padding:8px 0 8px 32px;font-size:14px;line-height:1.45;color:var(--text)}
 .gsteps li:before{content:counter(s);position:absolute;left:0;top:7px;width:22px;height:22px;border-radius:50%;background:var(--card3);display:grid;place-items:center;font-size:12px;font-weight:700}
@@ -855,11 +856,22 @@ async function playAnims(root) {
 const STAR = '<svg class="star" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z"/></svg>';
 async function homeGifts(fresh) {
   const el = () => document.getElementById("homeList");
-  let d;
-  try { d = await api("/api/gifts" + (fresh ? "?fresh=1" : ""), true); }
-  catch (e) { if (el()) el().innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const q = fresh ? "?fresh=1" : "";
+  const [a, b] = await Promise.allSettled([api("/api/gifts" + q, true), api("/api/nfts" + q, true)]);
   if (tab !== "balances" || homeSeg !== "gifts" || !el()) return;
-  G = d; el().innerHTML = giftsHtml(d); playAnims(el());
+  G = a.status === "fulfilled" ? a.value : {error: a.reason.message};
+  N = b.status === "fulfilled" ? b.value : {error: b.reason.message, items: []};
+  renderGifts();
+}
+let N = null;
+function renderGifts() {
+  const el = document.getElementById("homeList");
+  if (!el || homeSeg !== "gifts") return;
+  el.innerHTML = `<div class="gbar"><span>${G && G.connected && G.can_view ? `${STAR} <b>${Number(G.stars || 0).toLocaleString()}</b> Stars` : "Gifts & NFTs"}</span>
+      <span style="display:flex;gap:8px"><button class="pill" onclick="giftGuide()">How it works</button><button class="pill" onclick="haptic();homeGifts(true)">Refresh</button></span></div>
+    <div class="sec">On Telegram</div>${giftsHtml(G || {})}
+    <div class="sec" style="margin-top:18px">On your GRAM wallet</div>${nftsHtml(N || {items: []})}`;
+  playAnims(el);
 }
 function giftSetup(d, title, sub) {
   const bot = "@" + esc(d.bot || "UseVexBot");
@@ -880,8 +892,7 @@ function giftsHtml(d) {
     return `<button class="gift ${g.unique ? "u" : ""} ${art ? "art" : ""}" ${bg} onclick="giftOpen(${i})"><div class="gimg">${giftPic(art || g)}</div>
       <b>${esc(g.name)}</b><small>${g.unique ? "#" + g.number : STAR + " " + g.stars}</small></button>`;
   }).join("");
-  return `<div class="gbar"><span>${STAR} <b>${Number(d.stars || 0).toLocaleString()}</b> Stars · ${d.total} gift${d.total === 1 ? "" : "s"}</span><button class="pill" onclick="haptic();homeGifts(true)">Refresh</button></div>
-    ${cards ? `<div class="gifts">${cards}</div>` : `<div class="list"><div class="empty">No gifts yet. Gifts you receive on Telegram show up here.</div></div>`}`;
+  return cards ? `<div class="gifts">${cards}</div>` : `<div class="list"><div class="empty">No gifts yet. Gifts you receive on Telegram show up here.</div></div>`;
 }
 function giftOpen(i) {
   const g = G && G.gifts[i]; if (!g) return; haptic();
@@ -899,7 +910,7 @@ function giftOpen(i) {
     <div class="kvbox">${row("Model", part(g.model))}${row("Symbol", part(g.symbol))}${row("Backdrop", part(g.backdrop))}
       ${g.unique ? "" : row("Value", STAR + " " + g.stars)}${row("Message", esc(g.text))}${row("Received", esc(g.date))}
       ${g.next_transfer ? row("Can be sent after", esc(g.next_transfer)) : ""}${g.transfer_stars ? row("Transfer fee", STAR + " " + g.transfer_stars) : ""}</div>
-    <div class="btns" style="flex-direction:column">${btns.join("")}</div>`;
+    <div class="btns" style="display:grid;grid-template-columns:1fr;gap:10px">${btns.join("")}</div>`;
   document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
   playAnims(document.getElementById("sheet"));
 }
@@ -922,8 +933,7 @@ async function giftSendGo(i) {
   try {
     const r = await withAuth("Send gift", auth => { btn.disabled = true; btn.textContent = "Sending…"; return post("/api/gifts/transfer", {id: g.id, to, ...auth}); });
     if (!r) { btn.disabled = false; btn.textContent = "Send"; return; }
-    closeSheet(); toast("Gift sent"); cache["/api/gifts"] = r; G = r;
-    const el = document.getElementById("homeList"); if (el && homeSeg === "gifts") { el.innerHTML = giftsHtml(r); playAnims(el); }
+    closeSheet(); toast("Gift sent"); cache["/api/gifts"] = r; G = r; renderGifts();
   } catch (e) { btn.disabled = false; btn.textContent = "Send"; err.textContent = e.message; }
 }
 function giftConvert(i) {
@@ -939,9 +949,95 @@ async function giftConvertGo(i) {
   try {
     const r = await withAuth("Convert gift", auth => { btn.disabled = true; return post("/api/gifts/convert", {id: g.id, ...auth}); });
     if (!r) { btn.disabled = false; return; }
-    closeSheet(); toast(`${r.converted} Stars added`); cache["/api/gifts"] = r; G = r;
-    const el = document.getElementById("homeList"); if (el && homeSeg === "gifts") { el.innerHTML = giftsHtml(r); playAnims(el); }
+    closeSheet(); toast(`${r.converted} Stars added`); cache["/api/gifts"] = r; G = r; renderGifts();
   } catch (e) { btn.disabled = false; document.getElementById("gerr").textContent = e.message; }
+}
+function nftsHtml(d) {
+  if (d.error) return `<div class="list"><div class="empty">${esc(d.error)}</div></div>`;
+  if (!d.address) return `<div class="list"><div class="empty">You don't have a GRAM wallet yet.</div></div>`;
+  const cards = d.items.map((n, i) => `<button class="gift art" onclick="nftOpen(${i})"><div class="gimg">${giftPic({img: n.img, anim: n.anim, emoji: "🖼"})}</div>
+      <b>${esc(n.name)}</b><small>${esc(n.collection || "NFT")}</small></button>`).join("");
+  const hidden = d.hidden ? `<div class="hint" style="margin-top:8px">${d.hidden} unverified NFT${d.hidden === 1 ? "" : "s"} hidden (often spam).</div>` : "";
+  if (cards) return `<div class="gifts">${cards}</div>${hidden}`;
+  return `<div class="list" style="padding:20px 18px;text-align:center">
+    <div style="font-size:16px;font-weight:700">No NFTs yet</div>
+    <div class="hint" style="margin-top:6px">Collectible gifts and other NFTs sent to your GRAM address show up here, and you can send them on.</div>
+    ${gramAddrBox(d.address)}
+    <button class="btn ghost" style="margin-top:12px" onclick="giftGuide('nft')">How to move a Telegram gift here</button></div>${hidden}`;
+}
+function gramAddrBox(a) {
+  return `<div class="kvbox" style="margin-top:12px;text-align:left"><div class="kv"><span>Your GRAM address</span>
+    <button class="pill" onclick="copyText('${esc(a)}')">Copy</button></div><div class="mono" style="padding:10px 0 4px;word-break:break-all;font-size:12px">${esc(a)}</div></div>`;
+}
+function giftGuide(part) {
+  haptic();
+  const bot = "@" + esc((G && G.bot) || "UseVexBot"), addr = N && N.address;
+  const sec = (id, title, steps, extra = "") => `<div id="gg-${id}" style="margin-top:18px"><div style="font-size:16px;font-weight:700">${title}</div><ol class="gsteps">${steps.map(x => `<li>${x}</li>`).join("")}</ol>${extra}</div>`;
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div>
+    <h2 style="font-size:22px">Gifts & NFTs in Vex</h2>
+    <div class="st">Vex shows two kinds: gifts on your Telegram account, and NFTs stored in your Vex GRAM wallet.</div>
+    ${sec("tg", "1 · See your Telegram gifts", [
+      "You need <b>Telegram Premium</b>.",
+      "In Telegram open <b>Settings → Telegram Business → Chatbots</b>.",
+      `Type <b>${bot}</b> and add it.`,
+      "Turn on <b>View gifts and Stars</b>. To send or convert gifts from Vex, also turn on <b>Transfer and upgrade gifts</b> and <b>Convert gifts to Stars</b>.",
+      "Come back here and tap <b>Refresh</b>. The bot also messages you when it's connected."])}
+    ${sec("nft", "2 · Move a collectible gift to your Vex wallet", [
+      "Only <b>collectible</b> (upgraded) gifts can become NFTs. In Telegram open your profile → <b>Gifts</b>, tap the gift and use <b>Upgrade</b> if it isn't collectible yet.",
+      "Tap the gift → <b>⋯</b> → <b>Withdraw</b>. Telegram may make you wait some days after an upgrade or a transfer, and charges a small Stars fee.",
+      "Telegram opens Fragment, which asks you to connect a TON wallet such as Tonkeeper or Wallet in Telegram. The gift is sent there as an NFT.",
+      "From that wallet, send the NFT to your Vex GRAM address below. Keep a little GRAM in that wallet for the network fee.",
+      "It appears here under <b>On your GRAM wallet</b> within a minute. Tap <b>Refresh</b> if not."], addr ? gramAddrBox(addr) : "")}
+    ${sec("send", "3 · Send an NFT from Vex", [
+      "Tap the NFT here, then <b>Send NFT</b>.",
+      "Enter a GRAM (TON) address or a Vex <b>@username</b>.",
+      `Confirm with your PIN, Face ID or fingerprint. Vex attaches ${esc((N && N.fee) || "0.05")} GRAM for the network fee and the unused part comes back.`,
+      "Sent NFTs can't be taken back. Check the address first."])}
+    <div class="hint" style="margin-top:14px">Vex never asks for your Telegram login, and gift permissions can be turned off any time in Telegram Business → Chatbots.</div>
+    <div class="btns"><button class="btn" onclick="closeSheet()">Got it</button></div>`;
+  document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
+  if (part) setTimeout(() => { const e = document.getElementById("gg-" + part); e && e.scrollIntoView({block: "start"}); }, 250);
+}
+function nftOpen(i) {
+  const n = N && N.items[i]; if (!n) return; haptic();
+  const rows = n.attrs.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("");
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div>
+    <div class="ghero art">${giftPic({img: n.img, anim: n.anim, emoji: "🖼"}, true)}</div>
+    <h2 style="font-size:22px;text-align:center">${esc(n.name)}</h2>
+    <div class="st" style="text-align:center">${esc(n.collection || "NFT")} · on your GRAM wallet</div>
+    <div class="kvbox">${rows}<div class="kv"><span>Network</span><b>GRAM (prev. TON)</b></div></div>
+    ${n.sale ? `<div class="hint" style="margin-top:10px">Listed for sale. Cancel the sale to send it.</div>` : ""}
+    <div class="btns" style="display:grid;grid-template-columns:1fr;gap:10px">${n.sale ? "" : `<button class="btn" onclick="nftSend(${i})">Send NFT</button>`}
+      ${n.tg_url ? `<button class="btn ghost" onclick="openLink('${esc(n.tg_url)}')">View on Telegram</button>` : ""}
+      <button class="btn ghost" onclick="openLink('${esc(n.url)}')">View on Tonviewer</button></div>`;
+  document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
+  playAnims(document.getElementById("sheet"));
+}
+function nftSend(i) {
+  const n = N.items[i]; haptic();
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div>
+    <h2 style="font-size:22px">Send ${esc(n.name)}</h2>
+    <div class="st">To a GRAM (TON) address or a Vex @username.</div>
+    <input class="field" id="nto" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="UQ… address or @username" oninput="nftCheck()">
+    <div class="hint" id="nhint" style="text-align:left;margin:8px 2px 0">Network fee: up to ${esc(N.fee || "0.05")} GRAM, paid from your GRAM balance. Sent NFTs can't be taken back.</div>
+    <div class="err" id="nerr"></div>
+    <div class="btns"><button class="btn ghost" onclick="nftOpen(${i})">Back</button><button class="btn" id="ngo" onclick="nftSendGo(${i})">Send</button></div>`;
+  setTimeout(() => { const f = document.getElementById("nto"); f && f.focus(); }, 200);
+}
+function nftCheck() {
+  const v = document.getElementById("nto").value.trim(), err = document.getElementById("nerr");
+  const ok = !v || /^@?[A-Za-z][A-Za-z0-9_]{2,19}$/.test(v) || ADDR_RULES.TON[0].test(v);
+  err.textContent = ok ? "" : "That isn't a GRAM (TON) address or a username.";
+  return ok && !!v;
+}
+async function nftSendGo(i) {
+  const n = N.items[i], to = document.getElementById("nto").value.trim(), btn = document.getElementById("ngo"), err = document.getElementById("nerr");
+  if (!nftCheck()) { if (!to) err.textContent = "Enter where to send it."; return; }
+  try {
+    const r = await withAuth("Send NFT", auth => { btn.disabled = true; btn.textContent = "Sending…"; return post("/api/nfts/send", {addr: n.addr, to, ...auth}); });
+    if (!r) { btn.disabled = false; btn.textContent = "Send"; return; }
+    N = r; closeSheet(); toast(`${r.sent} sent`); renderGifts();
+  } catch (e) { btn.disabled = false; btn.textContent = "Send"; err.textContent = e.message; }
 }
 async function homeActivity() {
   try {

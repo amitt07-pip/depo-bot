@@ -16233,6 +16233,149 @@ async def app_gift_convert(user_id: int, body: dict) -> dict:
     return {**(await app_gifts(user_id, {"fresh": 1})), "converted": gift["convert"]}
 
 
+_NFT_CACHE: dict = {}
+NFT_SEND_VALUE = Decimal("0.05")
+
+
+def _fragment_slug(url: str) -> str:
+    m = re.fullmatch(r"https://nft\.fragment\.com/gift/([a-z0-9]+-\d+)\.(?:webp|lottie\.json)", str(url or ""))
+    return m.group(1) if m else ""
+
+
+async def app_nfts(user_id: int, query: dict = None) -> dict:
+    """NFTs (Telegram collectible gifts and others) held by the user's GRAM (TON) wallet, via tonapi."""
+    query = query or {}
+    wallet = db.get_wallet(user_id, "TON")
+    if not wallet:
+        return {"address": "", "items": [], "hidden": 0}
+    addr = ton_friendly(wallet["address"], wallet=True)
+    hit = _NFT_CACHE.get(user_id)
+    if hit and time.time() - hit[1] < 60 and not query.get("fresh"):
+        return hit[0]
+    try:
+        data = await tonapi_get(f"accounts/{ton_raw_address(wallet['address'])}/nfts",
+                                {"limit": 200, "indirect_ownership": "false"}) or {}
+    except Exception as e:
+        logger.warning(f"NFTs for {user_id}: {e}")
+        return {"address": addr, "error": "Couldn't load your NFTs. Try again."}
+    items, hidden = [], 0
+    for n in data.get("nft_items") or []:
+        if n.get("trust") == "blacklist" or (n.get("owner") or {}).get("is_scam") or not n.get("address"):
+            hidden += 1
+            continue
+        if n.get("trust") != "whitelist" and not n.get("verified"):
+            hidden += 1
+            continue
+        meta = n.get("metadata") or {}
+        coll = n.get("collection") or {}
+        slug = _fragment_slug(meta.get("image")) or _fragment_slug(meta.get("lottie"))
+        img, anim = await _nft_art(slug) if slug else ("", "")
+        if not img:
+            prev = {p.get("resolution"): p.get("url") for p in n.get("previews") or []}
+            img = next((u for u in (prev.get("500x500"), prev.get("100x100")) if str(u or "").startswith("https://")), "")
+        nft_addr = ton_friendly(n["address"], wallet=False)
+        items.append({
+            "addr": nft_addr, "name": str(meta.get("name") or coll.get("name") or "NFT")[:80],
+            "collection": str(coll.get("name") or "")[:80], "img": img, "anim": anim, "telegram": bool(slug),
+            "attrs": [[str(a.get("trait_type"))[:40], str(a.get("value"))[:60]]
+                      for a in meta.get("attributes") or [] if isinstance(a, dict)][:8],
+            "url": f"https://tonviewer.com/{nft_addr}", "tg_url": f"https://t.me/nft/{slug}" if slug else "",
+            "sale": bool(n.get("sale")),
+        })
+    out = {"address": addr, "items": items, "hidden": hidden, "fee": str(NFT_SEND_VALUE)}
+    _NFT_CACHE[user_id] = (out, time.time())
+    return out
+
+
+def _nft_transfer_body(new_owner: str, response_to: str):
+    from tonsdk.boc import begin_cell
+    from tonsdk.utils import Address
+    return (begin_cell().store_uint(0x5FCC3D14, 32).store_uint(int(time.time() * 1000), 64)
+            .store_address(Address(new_owner)).store_address(Address(response_to))
+            .store_bit(0).store_coins(1).store_bit(0).end_cell())
+
+
+async def app_nft_send(user_id: int, body: dict) -> dict:
+    err = await check_auth(user_id, body)
+    if err:
+        return {"error": err, "pin_error": True}
+    from tonsdk.utils import Address
+    to = str(body.get("to") or "").strip()
+    if re.fullmatch(r"@?[A-Za-z][A-Za-z0-9_]{2,19}", to):
+        target = db.user_by_username(to.lstrip("@"))
+        dest_wallet = db.get_wallet(target, "TON") if target else None
+        if not dest_wallet:
+            return {"error": f"No Vex user {to if to.startswith('@') else '@' + to} with a GRAM wallet."}
+        to = dest_wallet["address"]
+    try:
+        Address(to)
+    except Exception:
+        return {"error": "Enter a GRAM (TON) address or a Vex @username."}
+    wallet = db.get_wallet(user_id, "TON")
+    if not wallet:
+        return {"error": "You don't have a GRAM wallet."}
+    if ton_raw_address(to) == ton_raw_address(wallet["address"]):
+        return {"error": "That's your own GRAM address."}
+    lock = _APP_LOCKS.setdefault(user_id, asyncio.Lock())
+    if lock.locked():
+        return {"error": "Another transfer is still running."}
+    async with lock:
+        data = await app_nfts(user_id, {"fresh": 1})
+        if data.get("error"):
+            return data
+        try:
+            want = ton_raw_address(str(body.get("addr") or ""))
+        except Exception:
+            want = None
+        nft = next((n for n in data["items"] if ton_raw_address(n["addr"]) == want), None) if want else None
+        if not nft:
+            return {"error": "This NFT isn't in your GRAM wallet any more."}
+        if nft["sale"]:
+            return {"error": "This NFT is listed for sale. Cancel the sale first."}
+        key = CryptoUtils.decrypt_private_key(wallet["encrypted_private_key"])
+        try:
+            ton_wallet = ton_wallet_from_mnemonic(key)
+            from_addr = ton_wallet.address.to_string(True, True, False)
+            info = await toncenter_call("getWalletInformation", {"address": from_addr})
+            balance = int(info.get("balance") or 0)
+            seqno = int(info.get("seqno") or 0) if info.get("wallet") else 0
+            value = int(NFT_SEND_VALUE * 10 ** 9)
+            if balance < value + int(Decimal("0.01") * 10 ** 9):
+                return {"error": f"You need about {NFT_SEND_VALUE + Decimal('0.01')} GRAM for the network fee. "
+                                 f"Balance: {Decimal(balance) / Decimal(10 ** 9)} GRAM."}
+            query = ton_wallet.create_transfer_message(
+                Address(nft["addr"]).to_string(True, True, True), value, seqno,
+                payload=_nft_transfer_body(to, from_addr))
+            boc = base64.b64encode(query["message"].to_boc(False)).decode()
+            sent = await toncenter_call("sendBocReturnHash", payload={"boc": boc})
+        except Exception as e:
+            logger.error(f"NFT send failed for {user_id}: {e}")
+            return {"error": "Couldn't send the NFT: " + str(e)[:200]}
+        finally:
+            del key
+        logger.info(f"User {user_id} sent NFT {nft['addr']} to {to[:10]}...")
+        msg_hashes = {h for h in ((sent or {}).get("hash"), (sent or {}).get("hash_norm")) if h}
+        tx_hash = ""
+        for _ in range(10):
+            await asyncio.sleep(3)
+            try:
+                txs = await toncenter_call("getTransactions", {"address": from_addr, "limit": 6, "archival": "true"})
+            except Exception:
+                continue
+            tx = next((t for t in txs or [] if (t.get("in_msg") or {}).get("hash") in msg_hashes), None)
+            if tx:
+                if not tx.get("out_msgs"):
+                    return {"error": "Rejected by the GRAM network (not enough GRAM for the fee)."}
+                tx_hash = ton_hash_to_hex(tx.get("transaction_id", {}).get("hash", ""))
+                break
+        _NFT_CACHE.pop(user_id, None)
+        forget_wallet_balance(wallet["address"])
+        url = f"https://tonviewer.com/transaction/{tx_hash}" if tx_hash else nft["url"]
+        await _app_notify(user_id, f"🖼 {nft['name']} sent to {ton_friendly(to, wallet=True)}", url,
+                          _app_buttons(url, network="TON"))
+        return {**(await app_nfts(user_id, {"fresh": 1})), "sent": nft["name"], "tx_url": url}
+
+
 async def business_connection_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
     bc = update.business_connection
     if not bc or not bc.user:
@@ -16354,7 +16497,7 @@ for _name, _fn in {
     "phrase": app_phrase, "backup_verify": app_backup_verify, "wallets_reset": app_wallets_reset,
     "username": app_username, "bio_challenge": app_bio_challenge, "bio_enable": app_bio_enable,
     "bio_disable": app_bio_disable, "gifts": app_gifts, "gift_transfer": app_gift_transfer,
-    "gift_convert": app_gift_convert, "gift_dir": gift_dir,
+    "gift_convert": app_gift_convert, "gift_dir": gift_dir, "nfts": app_nfts, "nft_send": app_nft_send,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 
