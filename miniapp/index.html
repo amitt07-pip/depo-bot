@@ -202,6 +202,8 @@ textarea.field{resize:none;min-height:72px;font-family:"JetBrains Mono",ui-monos
 .gpic{position:relative;width:100%;height:100%;display:grid;place-items:center}.gpic>img,.gpic>video,.gpic>.lot{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .gpic>.lot svg{display:block}.gpic.live>img{opacity:0;transition:opacity .2s}
 .ghero{position:relative;overflow:hidden}.ghero .gpic{width:160px;height:160px;z-index:1}
+.gift.art{padding:6px 6px 10px}.gift.art .gimg{width:100%;height:auto;aspect-ratio:1;margin:0 0 8px;border-radius:12px;overflow:hidden}
+.ghero.art{height:auto;aspect-ratio:1;max-width:300px;margin:4px auto 14px}.ghero.art .gpic{width:100%;height:100%}
 .gpat{position:absolute;width:26px;height:26px;opacity:.22;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
 .gift b{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gift small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .gift.u{border-color:transparent}.gift.u small{color:rgba(255,255,255,.75)}
@@ -822,6 +824,9 @@ function loadLottie() {
 const animSeen = "IntersectionObserver" in window ? new IntersectionObserver(es => es.forEach(e => {
   const a = e.target._anim; if (a) e.isIntersecting ? a.play() : a.pause();
 })) : null;
+function giftArt(g) {
+  return g.art_img || g.art_anim ? {...g, img: g.art_img || g.img, anim: g.art_anim, video: false} : null;
+}
 function giftPic(g, big) {
   if (!g.img && !g.anim) return big ? `<span class="emo">${esc(g.emoji)}</span>` : esc(g.emoji);
   const still = g.img ? `<img src="${esc(g.img)}" alt="" ${big ? "" : 'loading="lazy"'}>` : "";
@@ -870,8 +875,9 @@ function giftsHtml(d) {
   if (!d.connected) return giftSetup(d, "Bring your Telegram gifts to Vex", "See your gifts and collectibles here and send them to friends.");
   if (!d.can_view) return giftSetup(d, "Allow Vex to see your gifts", "Vex is connected, but gift access is off.");
   const cards = d.gifts.map((g, i) => {
+    const art = giftArt(g);
     const bg = g.unique && g.colors ? `style="background:radial-gradient(circle at 50% 35%,${g.colors[0]},${g.colors[1]})"` : "";
-    return `<button class="gift ${g.unique ? "u" : ""}" ${bg} onclick="giftOpen(${i})"><div class="gimg">${giftPic(g)}</div>
+    return `<button class="gift ${g.unique ? "u" : ""} ${art ? "art" : ""}" ${bg} onclick="giftOpen(${i})"><div class="gimg">${giftPic(art || g)}</div>
       <b>${esc(g.name)}</b><small>${g.unique ? "#" + g.number : STAR + " " + g.stars}</small></button>`;
   }).join("");
   return `<div class="gbar"><span>${STAR} <b>${Number(d.stars || 0).toLocaleString()}</b> Stars · ${d.total} gift${d.total === 1 ? "" : "s"}</span><button class="pill" onclick="haptic();homeGifts(true)">Refresh</button></div>
@@ -887,7 +893,7 @@ function giftOpen(i) {
   if (g.convert) btns.push(`<button class="btn ghost" onclick="giftConvert(${i})">Convert to ${STAR} ${g.convert}</button>`);
   if (g.url) btns.push(`<button class="btn ghost" onclick="openLink('${esc(g.url)}')">View on Telegram</button>`);
   document.getElementById("sheet").innerHTML = `<div class="grab"></div>
-    <div class="ghero" ${bg}>${giftPattern(g)}${giftPic(g, true)}</div>
+    ${giftArt(g) ? `<div class="ghero art">${giftPic(giftArt(g), true)}</div>` : `<div class="ghero" ${bg}>${giftPattern(g)}${giftPic(g, true)}</div>`}
     <h2 style="font-size:22px;text-align:center">${esc(g.name)}${g.unique ? " #" + g.number : ""}</h2>
     <div class="st" style="text-align:center">${g.unique ? "Collectible" : g.limited ? "Limited gift" : "Gift"}${g.from ? " · from " + esc(g.from) : ""}</div>
     <div class="kvbox">${row("Model", part(g.model))}${row("Symbol", part(g.symbol))}${row("Backdrop", part(g.backdrop))}

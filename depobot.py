@@ -16058,6 +16058,40 @@ async def _gift_media(bot, sticker) -> tuple:
     return ("" if isinstance(img, Exception) else img), ("" if isinstance(anim, Exception) else anim)
 
 
+async def _nft_art(slug: str) -> tuple:
+    """Telegram's full collectible artwork (model on its backdrop and symbol pattern) as published on
+    nft.fragment.com: a still WEBP and the Lottie animation, cached in gift_dir()."""
+    slug = slug.lower()
+    if not re.fullmatch(r"[a-z0-9]+-\d+", slug):
+        return "", ""
+    out = []
+    for ext, name, limit in (("webp", f"nft-{slug}", 2_000_000), ("lottie.json", f"nft-{slug}-a", 4_000_000)):
+        path = os.path.join(gift_dir(), name)
+        if not os.path.exists(path):
+            try:
+                async with _GIFT_SEM, aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+                    async with session.get(f"https://nft.fragment.com/gift/{slug}.{ext}") as r:
+                        data = b""
+                        if r.status == 200:
+                            async for chunk in r.content.iter_chunked(65536):
+                                data += chunk
+                                if len(data) > limit:
+                                    break
+                if not data or len(data) > limit or (ext == "webp" and data[8:12] != b"WEBP"):
+                    raise ValueError(f"bad {ext} ({len(data)} bytes)")
+                if ext != "webp":
+                    json.loads(data)
+                with open(path + ".tmp", "wb") as fh:
+                    fh.write(data)
+                os.replace(path + ".tmp", path)
+            except Exception as e:
+                logger.info(f"NFT art {slug}.{ext}: {e}")
+                out.append("")
+                continue
+        out.append(f"/gift/{name}")
+    return tuple(out)
+
+
 def _sender(user) -> str:
     if not user:
         return ""
@@ -16073,6 +16107,9 @@ async def _gift_item(bot, g, link: dict) -> dict:
          "video": bool(anim and sticker.is_video), "emoji": getattr(sticker, "emoji", "") or "🎁",
          "date": _ist_date(g.send_date), "from": _sender(g.sender_user), "saved": bool(g.is_saved)}
     if unique:
+        art_img, art_anim = await _nft_art(gift.name or "")
+        if art_img or art_anim:
+            d.update(art_img=art_img, art_anim=art_anim)
         colors = gift.backdrop.colors if gift.backdrop else None
         nxt = g.next_transfer_date
         locked = bool(nxt and (nxt if nxt.tzinfo else nxt.replace(tzinfo=timezone.utc)) > datetime.now(timezone.utc))
