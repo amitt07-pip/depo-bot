@@ -4502,6 +4502,50 @@ async def solana_extra_tokens_md(address: str) -> str:
     )
 
 
+TRON_PUBLIC_RPCS = ["https://tron-rpc.publicnode.com"]
+
+
+async def tron_wallet_call(method: str, body: dict) -> dict:
+    """POST a TRON full-node /wallet/<method> call. TronGrid first (rate limited without
+    TRONGRID_API_KEY, answering 429), then public nodes; raises when every node fails."""
+    nodes = [NETWORKS["TRON"]["rpc"]] + TRON_PUBLIC_RPCS
+    last = "no node answered"
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+        for attempt in range(2):
+            for base in nodes:
+                headers = {"Content-Type": "application/json"}
+                if TRONGRID_API_KEY and "trongrid" in base:
+                    headers["TRON-PRO-API-KEY"] = TRONGRID_API_KEY
+                try:
+                    async with session.post(f"{base}/wallet/{method}", json=body, headers=headers) as resp:
+                        if resp.status != 200:
+                            last = f"{base} HTTP {resp.status}"
+                            continue
+                        data = await resp.json(content_type=None)
+                        if not isinstance(data, dict) or data.get("Error"):
+                            last = f"{base}: {str(data)[:120]}"
+                            continue
+                        return data
+                except Exception as e:
+                    last = f"{base}: {e}"
+            await asyncio.sleep(1)
+    raise RuntimeError(last)
+
+
+async def tron_trc20_balance(address: str, contract: str) -> int:
+    """Raw TRC-20 balanceOf(address) read from the contract itself."""
+    from tronpy.keys import to_hex_address
+    param = to_hex_address(address)[2:].rjust(64, "0")
+    data = await tron_wallet_call("triggerconstantcontract", {
+        "owner_address": address, "contract_address": contract,
+        "function_selector": "balanceOf(address)", "parameter": param, "visible": True,
+    })
+    result = (data.get("constant_result") or [None])[0]
+    if not data.get("result", {}).get("result") or result is None:
+        raise RuntimeError(f"balanceOf failed: {str(data)[:120]}")
+    return int(result or "0", 16) if result.strip("0") else 0
+
+
 class BalanceChecker:
     @staticmethod
     async def get_evm_balance(
@@ -4567,22 +4611,13 @@ class BalanceChecker:
 
     @staticmethod
     async def get_tron_balance(address: str) -> dict:
-        import aiohttp
-        headers = {}
-        if TRONGRID_API_KEY:
-            headers["TRON-PRO-API-KEY"] = TRONGRID_API_KEY
-        async with aiohttp.ClientSession() as session:
-            url = f"{NETWORKS['TRON']['rpc']}/v1/accounts/{address}"
-            async with session.get(url, headers=headers) as resp:
-                data = await resp.json()
-                if "data" in data and len(data["data"]) > 0:
-                    balance = data["data"][0].get("balance", 0)
-                    return {
-                        "balance": dec_str(Decimal(balance) / Decimal(10 ** 6)),
-                        "symbol": "TRX",
-                        "raw_balance": balance
-                    }
-                return {"balance": "0", "symbol": "TRX"}
+        try:
+            acct = await tron_wallet_call("getaccount", {"address": address, "visible": True})
+            balance = int(acct.get("balance") or 0)
+            return {"balance": dec_str(Decimal(balance) / Decimal(10 ** 6)), "symbol": "TRX", "raw_balance": balance}
+        except Exception as e:
+            logger.warning(f"TRX balance lookup failed for {address}: {e}")
+            return {"balance": "0", "symbol": "TRX", "error": str(e)}
 
     @staticmethod
     async def get_ltc_balance(address: str) -> dict:
@@ -4683,29 +4718,14 @@ class BalanceChecker:
 
     @staticmethod
     async def get_tron_token_balance(address: str, token_address: str) -> dict:
-        import aiohttp
+        meta = lookup_token_by_address("TRON", token_address) or {"symbol": "TOKEN", "decimals": 6}
+        symbol, decimals = meta["symbol"], meta["decimals"]
         try:
-            headers = {}
-            if TRONGRID_API_KEY:
-                headers["TRON-PRO-API-KEY"] = TRONGRID_API_KEY
-            async with aiohttp.ClientSession() as session:
-                url = f"{NETWORKS['TRON']['rpc']}/v1/accounts/{address}"
-                async with session.get(url, headers=headers) as resp:
-                    data = await resp.json()
-                    if "data" in data and len(data["data"]) > 0:
-                        trc20 = data["data"][0].get("trc20", [])
-                        for token in trc20:
-                            if token_address in token:
-                                balance = int(token[token_address])
-                                return {
-                                    "balance": dec_str(Decimal(balance) / Decimal(10 ** 6)),
-                                    "symbol": "USDT",
-                                    "raw_balance": balance
-                                }
-                    return {"balance": "0", "symbol": "USDT", "raw_balance": 0}
+            raw = await tron_trc20_balance(address, token_address)
+            return {"balance": dec_str(Decimal(raw) / Decimal(10 ** decimals)), "symbol": symbol, "raw_balance": raw}
         except Exception as e:
-            logger.error(f"Error getting Tron token balance: {e}")
-            return {"balance": "0", "symbol": "USDT", "error": str(e)}
+            logger.warning(f"Tron {symbol} balance lookup failed for {address}: {e}")
+            return {"balance": "0", "symbol": symbol, "error": str(e)}
 
     @staticmethod
     async def get_token_balance(
@@ -4983,24 +5003,10 @@ class TransactionChecker:
     async def get_tron_tx(tx_hash: str) -> dict:
         from tronpy.keys import to_base58check_address
 
-        headers = {"Content-Type": "application/json"}
-        if TRONGRID_API_KEY:
-            headers["TRON-PRO-API-KEY"] = TRONGRID_API_KEY
-        base = NETWORKS["TRON"]["rpc"]
-
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                f"{base}/wallet/gettransactionbyid",
-                json={"value": tx_hash},
-                headers=headers,
-            ) as resp:
-                tx = await resp.json()
-            async with session.post(
-                f"{base}/wallet/gettransactioninfobyid",
-                json={"value": tx_hash},
-                headers=headers,
-            ) as resp:
-                info = await resp.json()
+        tx, info = await asyncio.gather(
+            tron_wallet_call("gettransactionbyid", {"value": tx_hash}),
+            tron_wallet_call("gettransactioninfobyid", {"value": tx_hash}),
+        )
 
         if not tx or "raw_data" not in tx:
             return {"error": "not_found"}
