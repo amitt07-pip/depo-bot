@@ -15825,28 +15825,75 @@ async def _swap_inputs(user_id: int, body: dict):
             "spendable": spendable}, None
 
 
+async def _usd(symbol: str):
+    try:
+        p = await live_usd_price(symbol)
+    except Exception:
+        return None
+    return Decimal(str(p)) if p else None
+
+
+def _eta_text(seconds) -> str:
+    try:
+        sec = int(seconds or 0)
+    except (TypeError, ValueError):
+        return ""
+    if sec <= 0:
+        return ""
+    return f"≈ {sec} sec" if sec < 60 else f"≈ {round(sec / 60)} min"
+
+
 async def app_swap_quote(user_id: int, body: dict) -> dict:
     s, err = await _swap_inputs(user_id, body)
     if err:
         return err
     src, dst, amount = s["src"], s["dst"], s["amount"]
-    out = {"spendable": _fmt_amount(s["spendable"]), "from": _pair_json(*src), "to": _pair_json(*dst)}
+    native = _swap_is_native(*src)
+    fsym = NETWORKS[src[1]]["symbol"]
+    pf, pt, pn, fee = await asyncio.gather(_usd(src[0]), _usd(dst[0]), _usd(fsym),
+                                           estimate_withdraw_fee(src[1], not native))
+    out = {"spendable": _fmt_amount(s["spendable"]), "from": _pair_json(*src), "to": _pair_json(*dst),
+           "provider": s["provider"], "provider_name": SWAP_PROVIDERS[s["provider"]],
+           "from_price_usd": str(pf) if pf else None, "to_price_usd": str(pt) if pt else None,
+           "fee_symbol": _mini_asset(fsym)}
     if s["provider"] == "lifi":
+        out.update({"slippage": str(Decimal(LIFI_SLIPPAGE) * 100), "kind": "dex"})
         if not amount:
             return {**out, "rate": None, "to_amount": None, "min": None, "max": None}
         dest = db.get_wallet(user_id, dst[1]) or s["source"]
         quote = await LiFi.get_quote(src, dst, amount, s["source"]["address"], dest["address"])
         if "error" in quote:
             return {"error": quote["error"]}
-        return {**out, "rate": str(quote["rate"]), "tool": quote.get("tool"), "min": None, "max": None,
-                "to_amount": _fmt_amount(Decimal(str(quote["to_amount"])).quantize(Decimal("0.00000001")))}
-    pair = await SideShift.get_pair(SIDESHIFT_PAIRS[src], SIDESHIFT_PAIRS[dst])
-    if "error" in pair:
-        return {"error": pair["error"]}
-    rate = Decimal(str(pair.get("rate") or 0))
-    out.update({"rate": str(rate), "min": pair.get("min"), "max": pair.get("max"), "tool": "SideShift.ai"})
-    if amount:
-        out["to_amount"] = _fmt_amount((amount * rate).quantize(Decimal("0.00000001")))
+        to_amount = Decimal(str(quote["to_amount"]))
+        tx_req = quote.get("transaction_request") or {}
+        gas = _hex_int(tx_req.get("gasLimit")) * _hex_int(tx_req.get("gasPrice"))
+        if gas:
+            fee = Decimal(gas) / Decimal(10 ** 18)
+        out.update({"rate": str(quote["rate"]), "tool": quote.get("tool"), "min": None, "max": None,
+                    "to_amount": _fmt_amount(to_amount.quantize(Decimal("0.00000001"))),
+                    "min_receive": _fmt_amount(Decimal(str(quote.get("to_amount_min") or 0)).quantize(
+                        Decimal("0.00000001"))) if quote.get("to_amount_min") else None,
+                    "eta": _eta_text(quote.get("duration")) or "≈ 1 min"})
+    else:
+        pair = await SideShift.get_pair(SIDESHIFT_PAIRS[src], SIDESHIFT_PAIRS[dst])
+        if "error" in pair:
+            return {"error": pair["error"]}
+        rate = Decimal(str(pair.get("rate") or 0))
+        out.update({"rate": str(rate), "min": pair.get("min"), "max": pair.get("max"), "tool": "SideShift.ai",
+                    "kind": "bridge", "eta": "≈ 5–30 min"})
+        to_amount = amount * rate if amount else None
+        if to_amount:
+            out["to_amount"] = _fmt_amount(to_amount.quantize(Decimal("0.00000001")))
+    if fee is not None:
+        out["fee"] = _fmt_amount(Decimal(str(fee)))
+        out["fee_usd"] = f"{Decimal(str(fee)) * pn:.2f}" if pn else None
+    if amount and pf:
+        out["value_usd"] = f"{amount * pf:.2f}"
+    if out.get("to_amount") and pt:
+        recv = Decimal(out["to_amount"]) * pt
+        out["receive_usd"] = f"{recv:.2f}"
+        if amount and pf and amount * pf > 0:
+            out["impact"] = f"{(recv / (amount * pf) - 1) * 100:.2f}"
     return out
 
 
@@ -15923,8 +15970,58 @@ async def app_swap_confirm(user_id: int, body: dict) -> dict:
             user_id, app_swap_notice(amount_s, src, dst, dest, s["provider"], swap_id), url,
             _app_buttons(url, "Track Swap", network=src[1])
         )
-        return {"status": "submitted", "id": swap_id, "url": url, "amount": amount_s,
+        return {"status": "submitted", "id": swap_id, "url": url, "amount": amount_s, "tx_hash": tx or "",
+                "provider": s["provider"], "provider_name": SWAP_PROVIDERS[s["provider"]],
+                "tx_url": tx_explorer_url(src[1], tx) if tx else "", "time": format_ist(time.time()),
                 "from": _pair_json(*src), "to": _pair_json(*dst), "dest": dest}
+
+
+_SWAP_STATUS_CACHE = {}
+SWAP_DONE = {"settled", "done"}
+SWAP_BAD = {"refund", "refunding", "refunded", "expired", "failed", "invalid"}
+
+
+async def app_swap_status(user_id: int, query: dict) -> dict:
+    """Progress of one of the user's swaps: deposit sent -> exchanging -> delivered (or refunded)."""
+    swap_id = str(query.get("id") or "").strip()
+    row = db.get_swap(swap_id) if swap_id and len(swap_id) < 120 else None
+    if not row or row["user_id"] != user_id:
+        return {"error": "Unknown swap."}
+    hit = _SWAP_STATUS_CACHE.get(swap_id)
+    if hit and time.time() - hit[0] < (300 if hit[1]["state"] != "wait" else 5):
+        return hit[1]
+    out = {"state": "wait", "step": 1, "status": row.get("status") or "waiting", "settle_hash": "", "to_amount": None}
+    try:
+        if swap_id.startswith("lf-"):
+            st = await asyncio.wait_for(LiFi.get_status(
+                row["deposit_tx_hash"], NETWORKS[row["from_network"]]["chain_id"],
+                NETWORKS.get(row["to_network"], {}).get("chain_id")), 15)
+            if "error" not in st:
+                raw = str(st.get("status") or "").lower()
+                recv = st.get("receiving") or {}
+                out.update({"status": raw, "settle_hash": recv.get("txHash") or ""})
+                if recv.get("amount") and (recv.get("token") or {}).get("decimals") is not None:
+                    out["to_amount"] = _fmt_amount(Decimal(str(recv["amount"])) / Decimal(10 ** int(recv["token"]["decimals"])))
+        else:
+            st = await asyncio.wait_for(SideShift.get_shift(swap_id), 15)
+            if "error" not in st:
+                out.update({"status": str(st.get("status") or "").lower(), "settle_hash": st.get("settleHash") or "",
+                            "to_amount": _fmt_amount(Decimal(str(st["settleAmount"]))) if st.get("settleAmount") else None})
+    except Exception as e:
+        logger.info(f"Swap status {swap_id} failed: {e}")
+    raw = out["status"]
+    if raw in SWAP_DONE:
+        out.update({"state": "ok", "step": 3})
+    elif raw in SWAP_BAD:
+        out.update({"state": "bad", "step": 2})
+    elif raw not in ("waiting", "not_found", ""):
+        out["step"] = 2
+    if raw and raw != (row.get("status") or ""):
+        db.update_swap_status(swap_id, raw)
+    if out["settle_hash"] and row["to_network"] in NETWORKS:
+        out["settle_url"] = tx_explorer_url(row["to_network"], out["settle_hash"])
+    _SWAP_STATUS_CACHE[swap_id] = (time.time(), out)
+    return out
 
 
 async def app_send_assets(user_id: int, query: dict) -> dict:
@@ -16599,6 +16696,7 @@ for _name, _fn in {
     "bio_disable": app_bio_disable, "gifts": app_gifts, "gift_transfer": app_gift_transfer,
     "gift_convert": app_gift_convert, "gift_dir": gift_dir, "nfts": app_nfts, "nft_send": app_nft_send,
     "tx_status": app_tx_status,
+    "swap_status": app_swap_status,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 

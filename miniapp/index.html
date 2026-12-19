@@ -396,7 +396,7 @@ background:radial-gradient(520px 360px at 50% 45%,rgba(110,116,255,.38),transpar
 clip-path:circle(0 at var(--x) var(--y));transition:clip-path .55s cubic-bezier(.7,0,.25,1),opacity .45s ease}
 .iveil.open{clip-path:circle(150vmax at var(--x) var(--y))}
 .iveil.out{opacity:0}
-.iveil .vl{position:relative;width:88px;height:88px;border-radius:26px;background:url(/brand/icon.png) center/cover,var(--grad);
+.iveil .vl{position:relative;width:96px;height:96px;padding:12px;border-radius:28px;background:radial-gradient(circle at 30% 20%,#1d2040,#0b0d14);border:1px solid rgba(255,255,255,.08);
 box-shadow:0 20px 60px rgba(110,116,255,.55);transform:scale(.3) rotate(-25deg);opacity:0;transition:transform .6s cubic-bezier(.2,1.5,.4,1) .12s,opacity .3s .12s}
 .iveil.open .vl{transform:none;opacity:1}
 .iveil.out .vl{transform:scale(1.35);opacity:0;transition:transform .45s ease,opacity .35s ease}
@@ -528,9 +528,73 @@ body.wide main,body.wide .top,body.wide .ptr{max-width:1120px}
 }
 @media(min-width:1600px){body{padding-left:300px}.tabs{width:268px}.sheet{left:268px}}
 
+.vxm{width:100%;height:100%;overflow:visible;display:block}
+.vxm .vl1,.vxm .vl2{transform-box:view-box;transform-origin:256px 264px}
+.vxm .vl1{animation:vxl .9s cubic-bezier(.2,.9,.25,1) both}.vxm .vl2{animation:vxr .9s cubic-bezier(.2,.9,.25,1) .08s both}
+@keyframes vxl{from{transform:translate(-70px,-40px) rotate(-16deg);opacity:0}to{transform:none;opacity:1}}
+@keyframes vxr{from{transform:translate(70px,-40px) rotate(16deg);opacity:0}to{transform:none;opacity:1}}
+.vxm .vsh{animation:vxshine 2.4s ease-in-out 1s infinite;transform:translateX(-200px)}
+@keyframes vxshine{0%{transform:translateX(-200px)}55%,100%{transform:translateX(460px)}}
+.vxbox{filter:drop-shadow(0 8px 22px rgba(110,116,255,.45));animation:vxglow 2.4s ease-in-out 1s infinite}
+@keyframes vxglow{50%{filter:drop-shadow(0 8px 30px rgba(62,230,196,.45));transform:translateY(-3px) scale(1.03)}}
+#boot{position:fixed;inset:0;z-index:100;display:grid;place-items:center;align-content:center;gap:30px;
+background:radial-gradient(520px 380px at 50% 42%,rgba(110,116,255,.2),transparent 70%),var(--bg);transition:opacity .45s ease,visibility .45s}
+#boot .vxbox{width:92px;height:92px;transition:transform .45s ease}
+#boot .bar{width:112px;height:3px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;animation:afade .4s .5s both}
+#boot .bar i{display:block;width:40%;height:100%;border-radius:3px;background:linear-gradient(90deg,#8f95ff,#3ee6c4);animation:vxbar 1.3s cubic-bezier(.6,0,.4,1) infinite}
+@keyframes vxbar{from{transform:translateX(-110%)}to{transform:translateX(260%)}}
+#boot.done{opacity:0;visibility:hidden}#boot.done .vxbox{transform:scale(1.18)}
+.vxload{display:grid;place-items:center;padding:48px 0}.vxload .vxbox{width:56px;height:56px}
+@media(prefers-reduced-motion:reduce){.vxm *,.vxbox,#boot .bar i{animation:none!important}}
+.swwrap .muted{color:var(--muted)}.swamt:focus,.swamt:focus-visible{outline:none;box-shadow:none}.warnc{color:var(--warn)!important}
+.swc{transition:border-color .2s,box-shadow .2s}.swc:focus-within{border-color:rgba(110,116,255,.55);box-shadow:0 0 0 4px rgba(110,116,255,.1)}
+.swc .u{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:12.5px;min-height:26px}
+.swc .pc{display:flex;gap:6px;flex:none}
+.swc .pc button{border:1px solid var(--line2);background:var(--card2);color:var(--muted);border-radius:8px;padding:4px 10px;font-size:11.5px;font-weight:700;cursor:pointer}
+.swc .pc button:hover{color:var(--text);border-color:rgba(110,116,255,.5)}.swc .pc button:active{transform:scale(.95)}
+.flip svg.i{transition:transform .3s ease}.flip.turn svg.i{transform:rotate(180deg)}.flip:hover{border-color:rgba(110,116,255,.6)}
+#wrf{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;font-size:12px}#wrf svg.i{width:14px;height:14px}
+#wrf.ld svg.i{animation:rot 1s linear infinite}
+.swrate{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}
+.swrate>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.swrate svg.i{width:15px;height:15px;color:var(--muted);flex:none}
+.swrate.bad{border-color:rgba(234,57,67,.35)}.swrate.bad>span{color:var(--bad)}
+.swdet{margin-top:8px}
+.swdet summary{list-style:none;display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 4px;color:var(--muted);font-size:13px;font-weight:700}
+.swdet summary::-webkit-details-marker{display:none}.swdet summary>span:first-child{color:var(--text)}
+.swdet #wsum{margin-left:auto;display:flex;align-items:center;gap:5px;font-weight:600;font-size:12.5px}.swdet #wsum svg.i{width:13px;height:13px}
+.swdet summary>svg.i{width:15px;height:15px;transition:transform .2s}.swdet[open] summary>svg.i{transform:rotate(180deg)}
+.routes{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.rt{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);text-align:left;color:var(--text);font:inherit;cursor:pointer;transition:border-color .15s,background .15s}
+.rt>i{width:18px;height:18px;border-radius:50%;border:2px solid var(--line2);flex:none;transition:border .15s}
+.rt.on{border-color:rgba(110,116,255,.7);background:rgba(110,116,255,.07)}.rt.on>i{border:5px solid var(--accent)}
+.rt>div{flex:1;min-width:0}.rt b{display:block;font-size:14px}.rt small{display:block;color:var(--muted);font-size:12px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rt[disabled]{opacity:.55;cursor:default}
+.best{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;background:rgba(22,199,132,.12);color:var(--good);font-size:11px;font-weight:800;flex:none}.best svg.i{width:11px;height:11px}
+.shim{display:inline-block;min-width:90px;background:linear-gradient(90deg,var(--card2),var(--card3),var(--card2));background-size:200% 100%;animation:sh 1.2s infinite;color:transparent!important;border-radius:8px}
+.swrv{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;margin:14px 0;padding:18px 14px;background:var(--card);border:1px solid var(--line);border-radius:18px;text-align:center}
+.swrv>div{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.swrv .logo{width:44px;height:44px}.swrv b{font-size:16px;word-break:break-word}.swrv small{color:var(--muted);font-size:11.5px}
+.swrv .ar{color:var(--muted)}.swrv .ar svg.i{transform:rotate(180deg)}
+.swpair{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:12px}.swpair .logo{width:48px;height:48px}.swpair .ar{color:var(--muted)}
+@media(min-width:960px){.swwrap{max-width:560px;margin:0 auto}}
 </style>
 </head>
 <body>
+<div id="boot"><div class="vxbox"></div><div class="bar"><i></i></div></div>
+<script>
+function vxMark(k) {
+  const L = "M128 136 L236 136 L256 392 Z", R = "M384 136 L276 136 L256 392 Z";
+  return `<svg class="vxm" viewBox="100 108 312 312" aria-hidden="true"><defs>
+<linearGradient id="${k}a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8f95ff"/><stop offset="1" stop-color="#5b4cf0"/></linearGradient>
+<linearGradient id="${k}b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3ee6c4"/><stop offset="1" stop-color="#1a9fd8"/></linearGradient>
+<linearGradient id="${k}s" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="${k}c"><path d="${L} ${R}"/></clipPath></defs>
+<g class="vl1"><path d="${L}" fill="url(#${k}a)"/><path d="M128 136 L236 136 L196 220 Z" fill="#fff" fill-opacity=".18"/></g>
+<g class="vl2"><path d="${R}" fill="url(#${k}b)"/><path d="M384 136 L276 136 L316 220 Z" fill="#000" fill-opacity=".16"/></g>
+<g clip-path="url(#${k}c)"><g transform="skewX(-18)"><rect class="vsh" x="120" y="100" width="110" height="320" fill="url(#${k}s)"/></g></g></svg>`;
+}
+document.querySelector("#boot .vxbox").innerHTML = vxMark("bt");
+</script>
 <div class="top"><div class="acct"><div class="ava" id="ava">V</div><div><b id="acctName">Vex Wallet</b><small id="acctSub">Main wallet</small></div></div>
   <div class="chips"><button class="chip" id="cur" onclick="nextCurrency()">USD</button><button class="icb" data-ic="gear" onclick="go('more')" aria-label="Settings"></button><div class="chip" id="who">…</div></div></div>
 <div class="ptr" id="ptr">Release to refresh</div>
@@ -618,7 +682,7 @@ function introSwap(render, back) {
   const v = document.createElement("div");
   v.className = "iveil";
   v.style.setProperty("--x", x + "px"); v.style.setProperty("--y", y + "px");
-  v.innerHTML = '<div class="vl"></div>';
+  v.innerHTML = '<div class="vl">' + vxMark("iv" + Date.now()) + '</div>';
   document.body.appendChild(v);
   cur.classList.add(back ? "aout" : "lout");
   requestAnimationFrame(() => requestAnimationFrame(() => v.classList.add("open")));
@@ -2022,130 +2086,306 @@ async function sendConfirm() {
 }
 
 // ---------- Swap
-let W = {};
+let W = {}, WSEQ = 0, WRT = null, WPOLL = null;
+const WREFRESH = 20;
+const pairKey = p => p.asset + "|" + p.network;
+const pairLogo = p => logo(p.symbol, p.symbol === p.logo ? null : p.logo);
+function swUnion(opts) {
+  const provs = opts.providers.filter(p => p.available), from = {}, to = {};
+  provs.forEach(pv => {
+    pv.from.forEach(p => { const k = pairKey(p); (from[k] = from[k] || {...p, pids: []}).pids.push(pv.id); });
+    pv.to.forEach(p => { const k = pairKey(p); (to[k] = to[k] || {...p, pids: []}).pids.push(pv.id); });
+  });
+  return {provs, from: Object.values(from), to: Object.values(to)};
+}
+function swProvs() {
+  if (!W.from || !W.to || !W.u) return [];
+  return W.u.provs.filter(pv => pv.from.some(p => pairKey(p) === pairKey(W.from)) && pv.to.some(p => pairKey(p) === pairKey(W.to)));
+}
+function swHolds() {
+  const b = cache["/api/balances"]; return ((b && b.holdings) || _hold || []).filter(h => Number(h.amount) > 0);
+}
+function swHeld(p) { return p && swHolds().find(h => h.symbol === p.symbol && h.network === p.network); }
+function swDefaults() {
+  const U = W.u;
+  if (!W.from) {
+    const h = [...swHolds()].sort((a, b) => Number(b.value) - Number(a.value)).find(h => U.from.some(p => p.symbol === h.symbol && p.network === h.network));
+    W.from = h ? U.from.find(p => p.symbol === h.symbol && p.network === h.network) : null;
+  }
+  if (W.from && !W.to) {
+    const same = U.to.filter(p => p.network === W.from.network && pairKey(p) !== pairKey(W.from));
+    W.to = same.find(p => p.symbol === (W.from.symbol === "USDT" ? W.from.logo : "USDT")) || same.find(p => p.symbol === "USDT") || same[0] || null;
+  }
+}
+function swStopTimers() { clearTimeout(WRT); WRT = null; clearTimeout(WPOLL); WPOLL = null; }
+function swQ() { return (W.quotes || {})[W.provider] || null; }
+const usd = v => v == null || v === "" ? "" : "$" + Number(v).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const trim8 = v => String(Number(Number(v).toPrecision(8)));
+
 async function swap() {
   let opts;
   try { opts = await api("/api/swap/options"); } catch (e) { fail(e); return; }
-  if (tab !== "swap") return;
-  const provs = opts.providers.filter(p => p.available);
-  if (!provs.length) { view.innerHTML = page("Swap", null, '<div class="list"><div class="empty">Swaps are not available right now.</div></div>'); return; }
-  const preset = W.presetFrom;
-  if (!W.provider || !provs.find(p => p.id === W.provider)) W = {provider: provs[0].id, step: "main"};
-  const prov = provs.find(p => p.id === W.provider);
-  if (preset) { W.from = prov.from.find(p => p.symbol === preset.symbol && p.network === preset.network) || null; delete W.presetFrom; }
-  const pairLogo = p => logo(p.symbol, p.symbol === p.logo ? null : p.logo);
-  if (W.step === "pickFrom" || W.step === "pickTo") {
-    const from = W.step === "pickFrom";
-    const all = (from ? prov.from : prov.to).filter(p => from || !W.from || !(p.asset === W.from.asset && p.network === W.from.network));
-    const backTo = () => { if (W.pickSym) W.pickSym = null; else { W.step = "main"; W.q = ""; } swap(); };
-    if (W.pickSym) {
-      const nets = all.filter(p => p.symbol === W.pickSym);
-      view.innerHTML = page(`${W.pickSym} · network`, backTo, `<div class="hint" style="text-align:left;margin:0 2px 12px">Choose the network you ${from ? "pay from" : "want to receive on"}.</div>` +
-        listPick(nets, p => `${pairLogo(p)}<div class="grow"><div class="name">${esc(p.network_name)}</div><div class="sub">${p.external ? "Delivered to your own address" : esc(p.label || "")}</div></div>${chev}`,
-          p => { W[from ? "from" : "to"] = p; W.step = "main"; W.q = ""; W.pickSym = null; W.quote = null; swap(); }, "No network."));
-      return;
-    }
-    const groups = {};
-    all.forEach(p => (groups[p.symbol] = groups[p.symbol] || []).push(p));
-    const rank = t => { const k = TOKEN_ORDER.indexOf(t); return k < 0 ? 99 : k; };
-    const q = (W.q || "").trim().toUpperCase();
-    const syms = Object.keys(groups).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
-      .filter(x => !q || x.includes(q) || groups[x].some(p => String(p.network_name).toUpperCase().includes(q)));
-    window._wsyms = syms; window._wgroups = groups;
-    const popular = syms.filter(x => rank(x) < 99).slice(0, 8);
-    const rows = syms.map((x, i) => {
-      const g = groups[x];
-      return `<button class="item" onclick="swapPickSym(${i})">${logo(x)}<div class="grow"><div class="name">${esc(x)}</div>
-        <div class="sub">${g.length === 1 ? esc(g[0].network_name) : g.length + " networks"}</div></div>${chev}</button>`;
-    }).join("");
-    view.innerHTML = page(from ? "You pay" : "You receive", backTo, `<input class="search" id="wq" placeholder="Search token or network" value="${esc(W.q || "")}" oninput="W.q=this.value;swap()">
-      ${!q && popular.length ? `<div class="qchips">${popular.map(x => `<button onclick="swapPickSym(${syms.indexOf(x)})"><img src="/logo/${esc(x)}.png" onerror="this.remove()">${esc(x)}</button>`).join("")}</div>` : ""}
-      <div class="section" style="margin-top:6px"><span>${q ? "Results" : "All tokens"}</span><span>${syms.length}</span></div>
-      <div class="list">${rows || '<div class="empty">No match.</div>'}</div>`);
-    const qi = document.getElementById("wq"); if (qi && W.q) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
-    return;
-  }
-  if (W.step === "done") {
-    const r = W.result;
-    view.innerHTML = page("Swap submitted", null, `<div class="done"><div class="ic">${ic("check")}</div><h2>${esc(r.amount)} ${esc(r.from.symbol)} → ${esc(r.to.symbol)}</h2>
-      <div class="hint">Arrives at ${esc(r.dest.slice(0, 8))}…${esc(r.dest.slice(-6))} on ${esc(r.to.network_name)} in a few minutes.</div></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><button class="btn ghost" onclick="W={};go('balances')">Done</button>
-      <button class="btn" onclick="openLink(W.result.url)">${ic("ext")} Track</button></div>`);
-    return;
-  }
+  if (tab !== "swap") { swStopTimers(); return; }
+  W.u = swUnion(opts);
+  if (!W.u.provs.length) { view.innerHTML = page("Swap", null, '<div class="list"><div class="empty">Swaps are not available right now.</div></div>'); return; }
+  if (W.presetFrom) { const pf = W.presetFrom; W.from = W.u.from.find(p => p.symbol === pf.symbol && p.network === pf.network) || null; W.to = null; delete W.presetFrom; }
+  if (!W.step) W.step = "main";
+  if (W.step === "pickFrom" || W.step === "pickTo") return swPicker();
+  if (W.step === "done") return swDone();
+  swDefaults();
   setBack(null);
   const tokBtn = (p, which) => p
-    ? `<button class="tokbtn" onclick="haptic();W.step='${which}';W.pickSym=null;swap()">${pairLogo(p)}<span>${esc(p.symbol)}<small>${esc(p.network_name)}</small></span>${ic("down")}</button>`
-    : `<button class="tokbtn choose" onclick="haptic();W.step='${which}';W.pickSym=null;swap()">Select ${ic("down")}</button>`;
-  const q = W.quote || {};
+    ? `<button class="tokbtn" onclick="swPick('${which}')">${pairLogo(p)}<span>${esc(p.symbol)}<small>${esc(p.network_name)}</small></span>${ic("down")}</button>`
+    : `<button class="tokbtn choose" onclick="swPick('${which}')">Select ${ic("down")}</button>`;
   const needAddr = W.to && (W.to.external || W.toCustom);
-  view.innerHTML = `<div class="page-h"><h3 style="margin-left:0">Swap</h3>${provs.length > 1 ? `<div class="minseg">${provs.map(p => `<button class="${p.id === W.provider ? "on" : ""}" onclick="haptic();W={provider:'${p.id}',step:'main'};swap()">${esc(p.name)}</button>`).join("")}</div>` : ""}</div>
+  const h = swHeld(W.from);
+  view.innerHTML = `<div class="swwrap"><div class="page-h"><h3 style="margin-left:0">Swap</h3>
+      <button class="pill" onclick="swRefreshNow()" id="wrf" aria-label="Refresh quote" ${W.from && W.to ? "" : "disabled"}>${ic("refresh")}<span id="wrft">Refresh</span></button></div>
     <div class="swapbox">
-      <div class="swc"><div class="h"><span>You pay</span><span id="whint">${q.spendable ? "Balance: " + esc(q.spendable) : ""}</span></div>
-        <div class="m"><input class="swamt" id="wamt" inputmode="decimal" placeholder="0" value="${esc(W.amount || "")}" oninput="W.amount=this.value;swapQuoteSoon()" ${W.from ? "" : "disabled"}>${tokBtn(W.from, "pickFrom")}</div>
-        <div class="f"><span>${W.from ? "on " + esc(W.from.network_name) : "Choose a token to pay with"}</span>${W.from && W.to ? `<button class="pill" style="padding:4px 10px;font-size:12px" onclick="W.amount=W.quote&&W.quote.spendable||'';swap();swapQuoteSoon()">Max</button>` : ""}</div></div>
-      <button class="flip" onclick="swapFlip()" aria-label="Flip">${ic("flip")}</button>
-      <div class="swc"><div class="h"><span>You receive</span><span>${W.to && W.to.external ? "To an outside address" : ""}</span></div>
-        <div class="m"><div class="swamt out ${q.to_amount ? "" : "ph"}" id="wout">${q.to_amount ? "≈ " + esc(q.to_amount) : "0"}</div>${tokBtn(W.to, "pickTo")}</div>
-        <div class="f"><span>${W.to ? "on " + esc(W.to.network_name) : "Choose a token to receive"}</span></div></div>
+      <div class="swc" id="wpay"><div class="h"><span>You pay</span><span id="wbal">${W.from ? "Balance " + esc(trim8((swQ() || {}).spendable || (h && h.amount) || 0)) + " " + esc(W.from.symbol) : ""}</span></div>
+        <div class="m"><input class="swamt" id="wamt" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(W.amount || "")}" oninput="swAmt(this)" ${W.from ? "" : "disabled"}>${tokBtn(W.from, "pickFrom")}</div>
+        <div class="u"><span id="wpusd">${W.from ? "" : "Choose a token to pay with"}</span>
+          ${W.from ? `<span class="pc">${[25, 50, 100].map(x => `<button onclick="swPct(${x})">${x === 100 ? "Max" : x + "%"}</button>`).join("")}</span>` : ""}</div></div>
+      <button class="flip" id="wflip" onclick="swapFlip()" aria-label="Switch tokens">${ic("flip")}</button>
+      <div class="swc"><div class="h"><span>You receive</span><span id="wbest"></span></div>
+        <div class="m"><div class="swamt out ph" id="wout">0</div>${tokBtn(W.to, "pickTo")}</div>
+        <div class="u"><span id="wrusd">${W.to ? "" : "Choose a token to receive"}</span><span id="wimp"></span></div></div>
     </div>
-    ${W.from && W.to ? `
-    <div class="kvbox" style="margin-top:12px" id="wquote">${swapQuoteRows()}</div>
-    ${W.to.external ? "" : `<div class="list" style="margin-top:12px"><div class="srow"><span class="si">${ic("wallet")}</span><span class="t">Receive in my Vex wallet<small>${W.toCustom ? "Sending to another address" : "Your " + esc(W.to.network_name) + " wallet"}</small></span><button class="switch ${W.toCustom ? "" : "on"}" onclick="W.toCustom=!W.toCustom;swap()"></button></div></div>`}
+    ${W.from && W.to ? `<button class="swrate" id="wrate" onclick="W.inv=!W.inv;swRefresh()"></button>
+    <div id="wroutes"></div>
+    <details class="swdet" ${W.adv ? "open" : ""} ontoggle="W.adv=this.open"><summary><span>Details</span><span id="wsum"></span>${ic("down")}</summary><div class="kvbox" id="wquote"></div></details>
+    ${W.to.external ? `<div class="hint" style="text-align:left;margin:12px 2px 0">${esc(W.to.network_name)} isn't a Vex wallet, so enter the address to receive on.</div>` :
+      `<div class="list" style="margin-top:12px"><div class="srow"><span class="si">${ic("wallet")}</span><span class="t">Receive in my Vex wallet<small>${W.toCustom ? "Sending to another address" : "Your " + esc(W.to.network_name) + " wallet"}</small></span><button class="switch ${W.toCustom ? "" : "on"}" onclick="W.toCustom=!W.toCustom;swap()"></button></div></div>`}
     ${needAddr ? `<div style="margin-top:12px">${addrBox({id: "wdest", label: `Receiving ${W.to.symbol} address`, net: ADDR_RULES[W.to.network] ? W.to.network : null, netName: W.to.network_name, netSym: W.to.logo || W.to.network,
-        value: W.dest || "", hint: `Your ${W.to.symbol} address on ${W.to.network_name}`, oninput: (v, st, memo) => { W.dest = v; if (memo) { W.memo = memo; const m = document.getElementById("wmemo"); if (m) m.value = memo; } }})}</div>` : ""}
-    ${needAddr && W.to.memo ? `<div class="label">${esc(W.to.memo)} (exchanges need it)</div><input class="field" id="wmemo" placeholder="Optional" value="${esc(W.memo || "")}" oninput="W.memo=this.value">` : ""}
-    <div class="err" id="werr"></div><button class="btn full" id="wgo" onclick="swapConfirm()">Swap</button>`
-    : `<div class="hint" style="margin-top:18px">Pick a token and its network on each side. Swaps run through ${esc(prov.name)}; rates include its fee.</div>`}`;
-  if (W.from && W.to && !W.quote) swapQuote();
+        value: W.dest || "", hint: `Your ${W.to.symbol} address on ${W.to.network_name}`, oninput: (v, st, memo) => { W.dest = v; if (memo) { W.memo = memo; const m = document.getElementById("wmemo"); if (m) m.value = memo; } swRefresh(); }})}</div>` : ""}
+    ${needAddr && W.to.memo ? `<div class="label">${esc(W.to.memo)} (exchanges need it)</div><input class="field" id="wmemo" placeholder="Optional" value="${esc(W.memo || "")}" oninput="W.memo=this.value">` : ""}` : ""}
+    <div class="err" id="werr"></div><button class="btn full" id="wgo" onclick="swReview()" disabled>Select a token</button>
+    <div class="hint" style="margin-top:12px">${ic("shield")} Vex compares ${W.u.provs.map(p => esc(p.name)).join(" and ")} for the best rate. Rates include provider fees.</div></div>`;
+  swRefresh();
+  if (W.from && W.to && !W.quotes) swQuote();
+}
+function swPick(which) { haptic(); W.step = which; W.pickSym = null; W.q = ""; swap(); }
+function swPicker() {
+  const from = W.step === "pickFrom";
+  const all = (from ? W.u.from : W.u.to).filter(p => { const o = from ? W.to : W.from; return !o || pairKey(p) !== pairKey(o); });
+  const backTo = () => { if (W.pickSym) W.pickSym = null; else { W.step = "main"; W.q = ""; } swap(); };
+  const choose = p => { W[from ? "from" : "to"] = p; W.step = "main"; W.q = ""; W.pickSym = null; W.quotes = null; W.manual = false; swap(); };
+  window._wchoose = choose;
+  if (W.pickSym) {
+    const nets = all.filter(p => p.symbol === W.pickSym);
+    view.innerHTML = page(`${W.pickSym} · network`, backTo, `<div class="hint" style="text-align:left;margin:0 2px 12px">Choose the network you ${from ? "pay from" : "want to receive on"}.</div>` +
+      listPick(nets, p => { const h = swHeld(p); return `${pairLogo(p)}<div class="grow"><div class="name">${esc(p.network_name)}</div><div class="sub">${p.external ? "Delivered to your own address" : h ? esc(trim8(h.amount)) + " " + esc(p.symbol) + " available" : esc(p.label || "")}</div></div>${h ? `<div class="r"><b>${esc(cur.symbol)}${esc(Number(h.value).toFixed(2))}</b></div>` : chev}`; }, choose, "No network."));
+    return;
+  }
+  const groups = {};
+  all.forEach(p => (groups[p.symbol] = groups[p.symbol] || []).push(p));
+  const rank = t => { const k = TOKEN_ORDER.indexOf(t); return k < 0 ? 99 : k; };
+  const q = (W.q || "").trim().toUpperCase();
+  const match = p => !q || p.symbol.toUpperCase().includes(q) || String(p.network_name).toUpperCase().includes(q);
+  const syms = Object.keys(groups).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).filter(x => groups[x].some(match));
+  window._wsyms = syms; window._wgroups = groups;
+  const mine = from ? swHolds().map(h => all.find(p => p.symbol === h.symbol && p.network === h.network)).filter(Boolean).filter(match) : [];
+  window._wmine = mine;
+  const popular = syms.filter(x => rank(x) < 99).slice(0, 8);
+  const rows = syms.map((x, i) => { const g = groups[x];
+    return `<button class="item" onclick="swapPickSym(${i})">${logo(x)}<div class="grow"><div class="name">${esc(x)}</div>
+      <div class="sub">${g.length === 1 ? esc(g[0].network_name) : g.length + " networks"}</div></div>${chev}</button>`; }).join("");
+  const mrows = mine.map((p, i) => { const h = swHeld(p);
+    return `<button class="item" onclick="_wchoose(_wmine[${i}])">${pairLogo(p)}<div class="grow"><div class="name">${esc(p.symbol)} <span class="tag">${esc(p.network_name)}</span></div>
+      <div class="sub">${esc(trim8(h.amount))} ${esc(p.symbol)}</div></div><div class="r"><b>${esc(cur.symbol)}${esc(Number(h.value).toFixed(2))}</b></div></button>`; }).join("");
+  view.innerHTML = page(from ? "You pay" : "You receive", backTo, `<input class="search" id="wq" placeholder="Search token or network" value="${esc(W.q || "")}" oninput="W.q=this.value;swap()">
+    ${!q && popular.length ? `<div class="qchips">${popular.map(x => `<button onclick="swapPickSym(${syms.indexOf(x)})"><img src="/logo/${esc(x)}.png" onerror="this.remove()">${esc(x)}</button>`).join("")}</div>` : ""}
+    ${mrows ? `<div class="section"><span>Your tokens</span><span>${mine.length}</span></div><div class="list">${mrows}</div>` : ""}
+    <div class="section" style="margin-top:${mrows ? 18 : 6}px"><span>${q ? "Results" : "All tokens"}</span><span>${syms.length}</span></div>
+    <div class="list">${rows || '<div class="empty">No match.</div>'}</div>`);
+  const qi = document.getElementById("wq"); if (qi && W.q) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
 }
 function swapPickSym(i) {
   const x = window._wsyms[i], g = x && window._wgroups[x]; if (!g) return;
   haptic();
-  if (g.length === 1) { W[W.step === "pickFrom" ? "from" : "to"] = g[0]; W.step = "main"; W.q = ""; W.quote = null; }
-  else W.pickSym = x;
-  swap();
+  if (g.length === 1) window._wchoose(g[0]); else { W.pickSym = x; swap(); }
 }
 function swapFlip() {
   haptic();
-  const opts = cache["/api/swap/options"]; const prov = opts && opts.providers.find(p => p.id === W.provider); if (!prov) return;
-  const nf = W.to && prov.from.find(p => p.asset === W.to.asset && p.network === W.to.network);
-  const nt = W.from && prov.to.find(p => p.asset === W.from.asset && p.network === W.from.network);
-  if ((W.to && !nf) || (W.from && !nt)) { toast("This pair can't be flipped"); return; }
-  [W.from, W.to] = [nf || null, nt || null]; W.amount = ""; W.quote = null; swap();
+  const nf = W.to && W.u.from.find(p => pairKey(p) === pairKey(W.to));
+  const nt = W.from && W.u.to.find(p => pairKey(p) === pairKey(W.from));
+  if ((W.to && !nf) || (W.from && !nt)) { toast(W.to && W.to.external ? "You can't pay from " + W.to.network_name : "This pair can't be switched"); return; }
+  const out = (swQ() || {}).to_amount;
+  [W.from, W.to] = [nf || null, nt || null]; W.amount = out ? trim8(out) : ""; W.quotes = null; W.manual = false;
+  const f = document.getElementById("wflip"); if (f) f.classList.add("turn");
+  setTimeout(swap, 160);
 }
-function swapQuoteRows() {
-  const q = W.quote || {};
-  if (q.error) return `<div class="kv"><span>Quote</span><span class="neg">${esc(q.error)}</span></div>`;
-  const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><span>${v}</span></div>` : "";
-  return kv("Rate", q.rate ? `1 ${esc(W.from.symbol)} ≈ ${esc(Number(q.rate).toPrecision(6))} ${esc(W.to.symbol)}` : '<i class="spin"></i> Getting quote…')
-    + kv("You receive", q.to_amount ? "≈ " + esc(q.to_amount) + " " + esc(W.to.symbol) : "")
-    + kv("Min / Max", q.min ? esc(q.min) + " / " + esc(q.max || "–") + " " + esc(W.from.symbol) : "")
-    + kv("Route", esc(q.tool || "")) + kv("Network fee", "Paid from your " + esc(W.from.network_name) + " balance");
+function swAmt(el) {
+  let v = el.value.replace(",", ".").replace(/[^0-9.]/g, ""); const i = v.indexOf(".");
+  if (i >= 0) v = v.slice(0, i + 1) + v.slice(i + 1).replace(/\./g, "");
+  if (v !== el.value) el.value = v;
+  W.amount = v; swRefresh(); swQuoteSoon();
+}
+function swPct(x) {
+  haptic(); const q = swQ(), h = swHeld(W.from), bal = Number((q && q.spendable) || (h && h.amount) || 0);
+  if (!bal) { toast("No " + W.from.symbol + " to swap"); return; }
+  W.amount = trim8(x === 100 ? bal : bal * x / 100);
+  const el = document.getElementById("wamt"); if (el) el.value = W.amount;
+  swRefresh(); swQuote();
 }
 let swapTimer = null;
-function swapQuoteSoon() { clearTimeout(swapTimer); swapTimer = setTimeout(swapQuote, 600); }
-async function swapQuote() {
+function swQuoteSoon() { clearTimeout(swapTimer); swapTimer = setTimeout(swQuote, 500); }
+function swRefreshNow() { haptic(); swQuote(); }
+async function swQuote() {
   if (!W.from || !W.to) return;
-  try { W.quote = await post("/api/swap/quote", {provider: W.provider, from: [W.from.asset, W.from.network], to: [W.to.asset, W.to.network], amount: W.amount || ""}); }
-  catch (e) { W.quote = {error: e.message}; }
-  const box = document.getElementById("wquote"); if (box) box.innerHTML = swapQuoteRows();
-  const h = document.getElementById("whint"); if (h && W.quote.spendable) h.textContent = "Balance: " + W.quote.spendable;
-  const o = document.getElementById("wout"); if (o) { o.textContent = W.quote.to_amount ? "≈ " + W.quote.to_amount : "0"; o.classList.toggle("ph", !W.quote.to_amount); }
+  const provs = swProvs(), seq = ++WSEQ;
+  clearTimeout(WRT);
+  W.loading = true; swRefresh();
+  const res = await Promise.all(provs.map(pv => post("/api/swap/quote", {provider: pv.id, from: [W.from.asset, W.from.network], to: [W.to.asset, W.to.network], amount: W.amount || ""})
+    .then(q => [pv.id, q]).catch(e => [pv.id, {error: e.message}])));
+  if (seq !== WSEQ || tab !== "swap" || W.step !== "main") return;
+  W.quotes = Object.fromEntries(res); W.loading = false; W.at = Date.now();
+  const ok = res.filter(([, q]) => !q.error && Number(q.to_amount) > 0).sort((a, b) => Number(b[1].to_amount) - Number(a[1].to_amount));
+  W.best = ok.length ? ok[0][0] : null;
+  if (!W.manual || !W.quotes[W.provider] || W.quotes[W.provider].error) W.provider = W.best || (res.find(([, q]) => !q.error) || res[0] || [])[0];
+  swRefresh();
+  if (Number(W.amount) && ok.length) WRT = setTimeout(() => { if (tab === "swap" && W.step === "main" && !document.getElementById("sheet").classList.contains("on")) swQuote(); }, WREFRESH * 1000);
+}
+function swCheck() {
+  const q = swQ() || {}, a = Number(W.amount), h = swHeld(W.from), bal = Number(q.spendable != null ? q.spendable : (h && h.amount) || 0);
+  if (!W.from || !W.to) return "Select a token";
+  if (!a) return "Enter an amount";
+  if (a > bal) return `Not enough ${W.from.symbol}`;
+  if (W.loading && !W.quotes) return "Getting the best rate…";
+  if (q.error) return q.error.length < 40 ? q.error : "No route for this pair";
+  if (q.min && a < Number(q.min)) return `Minimum ${trim8(q.min)} ${W.from.symbol}`;
+  if (q.max && a > Number(q.max)) return `Maximum ${trim8(q.max)} ${W.from.symbol}`;
+  if (!Number(q.to_amount)) return "Getting the best rate…";
+  const needAddr = W.to.external || W.toCustom;
+  if (needAddr && !(W.dest || "").trim()) return "Enter the receiving address";
+  if (needAddr && ADR.wdest && ADR.wdest.state === "bad") return "Check the receiving address";
+  return "";
+}
+function swRows(q, full) {
+  const kv = (k, v, c) => v ? `<div class="kv${c ? " " + c : ""}"><span>${k}</span><span>${v}</span></div>` : "";
+  const imp = Number(q.impact);
+  return kv("Rate", q.rate ? `1 ${esc(W.from.symbol)} = ${esc(trim8(q.rate))} ${esc(W.to.symbol)}` : "")
+    + kv("Value difference", q.impact != null ? `<span class="${imp <= -3 ? "neg" : imp < -1 ? "warnc" : ""}">${imp > 0 ? "+" : ""}${esc(q.impact)}%</span>` : "")
+    + kv("Minimum received", q.min_receive ? `${esc(q.min_receive)} ${esc(W.to.symbol)}` : q.kind === "bridge" && q.to_amount ? `<span class="muted">Variable rate</span>` : "")
+    + kv("Slippage tolerance", q.slippage ? esc(trim8(q.slippage)) + "%" : "")
+    + kv("Network fee", q.fee ? `≈ ${esc(q.fee)} ${esc(q.fee_symbol)}${q.fee_usd ? ` <small class="fiat">${usd(q.fee_usd)}</small>` : ""}` : "")
+    + kv("Order limits", q.min ? `${esc(trim8(q.min))} – ${q.max ? esc(trim8(q.max)) : "∞"} ${esc(W.from.symbol)}` : "")
+    + kv("Route", esc(q.provider_name || "") + (q.tool && q.tool !== q.provider_name ? ` <small class="fiat">via ${esc(q.tool)}</small>` : ""))
+    + kv("Estimated time", esc(q.eta || ""))
+    + (full ? kv("Receive to", W.to.external || W.toCustom ? `<code>${esc(short(W.dest || "", 8, 8))}</code>` : `Your ${esc(W.to.network_name)} wallet`) : "");
+}
+function swRefresh() {
+  if (W.step !== "main") return;
+  const q = swQ() || {}, el = id => document.getElementById(id), a = Number(W.amount);
+  const pf = Number(q.from_price_usd), pt = Number(q.to_price_usd);
+  if (el("wpusd") && W.from) el("wpusd").textContent = a && pf ? "≈ " + usd(a * pf) : W.from ? "≈ $0.00" : "";
+  const h = swHeld(W.from), bal = q.spendable != null ? q.spendable : h && h.amount;
+  if (el("wbal") && W.from) el("wbal").textContent = "Balance " + trim8(bal || 0) + " " + W.from.symbol;
+  const pay = el("wpay"); if (pay) pay.classList.toggle("over", !!(a && a > Number(bal || 0)));
+  const out = el("wout");
+  if (out) {
+    const v = a && q.to_amount && !q.error ? trim8(q.to_amount) : "";
+    out.innerHTML = W.loading && a ? '<span class="shim">0.000000</span>' : v ? esc(v) : "0";
+    out.classList.toggle("ph", !v);
+  }
+  if (el("wrusd")) el("wrusd").textContent = W.to ? (a && q.to_amount && pt ? "≈ " + usd(Number(q.to_amount) * pt) : "≈ $0.00") : "";
+  if (el("wimp")) { const imp = Number(q.impact); el("wimp").innerHTML = a && q.impact != null && !W.loading ? `<span class="${imp <= -3 ? "neg" : imp < -1 ? "warnc" : "muted"}">${imp > 0 ? "+" : ""}${esc(q.impact)}%</span>` : ""; }
+  const provs = swProvs();
+  if (el("wbest")) el("wbest").innerHTML = a && W.best && W.provider === W.best && provs.length > 1 && !W.loading ? `<span class="best">${ic("star")} Best rate</span>` : "";
+  if (el("wrate")) {
+    const r = Number(q.rate);
+    el("wrate").innerHTML = r && !q.error ? `<span>${W.inv ? `1 ${esc(W.to.symbol)} = ${esc(trim8(1 / r))} ${esc(W.from.symbol)}` : `1 ${esc(W.from.symbol)} = ${esc(trim8(r))} ${esc(W.to.symbol)}`}${pf ? ` <small class="fiat">${usd(W.inv ? pt : pf)}</small>` : ""}</span>${ic("flip")}`
+      : `<span class="muted">${W.loading ? '<i class="spin"></i> Finding the best rate…' : q.error ? esc(q.error) : "Enter an amount to see the rate"}</span>`;
+    el("wrate").classList.toggle("bad", !!q.error);
+  }
+  if (el("wsum")) el("wsum").innerHTML = q.fee_usd ? `${ic("layers")} ${usd(q.fee_usd)} · ${esc(q.eta || "")}` : esc(q.eta || "");
+  if (el("wquote")) el("wquote").innerHTML = (q.error ? `<div class="kv"><span>Quote</span><span class="neg">${esc(q.error)}</span></div>` : swRows(q)) || `<div class="kv"><span>Route</span><span>${esc(provs.map(p => p.name).join(" · "))}</span></div>`;
+  if (el("wroutes")) {
+    const qs = provs.map(pv => [pv, (W.quotes || {})[pv.id]]).filter(([, x]) => x && !x.error && Number(x.to_amount) > 0);
+    el("wroutes").innerHTML = qs.length > 1 && a ? `<div class="section" style="margin-top:14px"><span>Routes</span><span>${qs.length}</span></div><div class="routes">${qs.map(([pv, x]) =>
+      `<button class="rt ${pv.id === W.provider ? "on" : ""}" onclick="haptic();W.provider='${pv.id}';W.manual=true;swRefresh()"><i></i><div class="grow"><b>${esc(trim8(x.to_amount))} ${esc(W.to.symbol)}</b><small>${esc(pv.name)}${x.tool && x.tool !== pv.name ? " via " + esc(x.tool) : ""} · ${esc(x.eta || "")}${x.fee_usd ? " · fee " + usd(x.fee_usd) : ""}</small></div>${pv.id === W.best ? '<span class="best">Best</span>' : ""}</button>`).join("")}</div>` : "";
+  }
+  if (el("wrf")) { el("wrf").classList.toggle("ld", !!W.loading); el("wrf").disabled = !(W.from && W.to); }
+  const go = el("wgo"); if (go) { const m = swCheck(); go.disabled = !!m; go.textContent = m || "Review swap"; }
+}
+function swReview() {
+  const m = swCheck(); if (m) return;
+  haptic(); clearTimeout(WRT);
+  const q = swQ(), imp = Number(q.impact);
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div><button class="shx" aria-label="Close" onclick="closeSheet()">${ic("x")}</button>
+    <h2 style="font-size:20px">Review swap</h2>
+    <div class="swrv"><div>${pairLogo(W.from)}<b>${esc(trim8(W.amount))} ${esc(W.from.symbol)}</b><small>${esc(W.from.network_name)}${q.value_usd ? " · " + usd(q.value_usd) : ""}</small></div>
+      <span class="ar">${ic("back")}</span>
+      <div>${pairLogo(W.to)}<b>≈ ${esc(trim8(q.to_amount))} ${esc(W.to.symbol)}</b><small>${esc(W.to.network_name)}${q.receive_usd ? " · " + usd(q.receive_usd) : ""}</small></div></div>
+    <div class="kvbox">${swRows(q, true)}</div>
+    ${imp <= -3 ? `<div class="note warn">${ic("warn")} You get about ${esc(String(Math.abs(imp)))}% less in value than you pay. Try a smaller amount or another route.</div>` : ""}
+    <div class="note">${ic("info")} ${q.kind === "bridge" ? `The final amount depends on the rate when ${esc(q.provider_name)} receives your deposit. If the swap can't finish, it's refunded to your wallet.` : "If the price moves more than the slippage tolerance, the swap is cancelled and you keep your funds (minus the network fee)."}</div>
+    <div class="err" id="werr2"></div>
+    <div class="btns"><button class="btn ghost" onclick="closeSheet()">Cancel</button><button class="btn" id="wgo2" onclick="swapConfirm()">${ic("lock")} Confirm swap</button></div>`;
+  document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
 }
 async function swapConfirm() {
-  const err = document.getElementById("werr");
-  if (ADR.wdest && document.getElementById("wdest") && ADR.wdest.state === "bad") { err.textContent = "Check the receiving address."; return; }
-  if (!Number(W.amount)) { err.textContent = "Enter an amount."; return; }
+  const err = document.getElementById("werr2");
   if (!(await requirePin())) return;
-  const btn = document.getElementById("wgo");
+  const btn = document.getElementById("wgo2"), q = swQ();
   const body = {provider: W.provider, from: [W.from.asset, W.from.network], to: [W.to.asset, W.to.network], amount: W.amount,
     dest_address: (W.to.external || W.toCustom) ? (W.dest || "").trim() : "", dest_memo: (W.memo || "").trim()};
+  const reset = () => { if (btn) { btn.disabled = false; btn.innerHTML = ic("lock") + " Confirm swap"; } };
   try {
-    const r = await withAuth(`Swap ${W.amount} ${W.from.symbol}`, auth => { btn.disabled = true; btn.textContent = "Swapping…"; return post("/api/swap/confirm", {...body, ...auth}); });
-    if (!r) { btn.disabled = false; btn.textContent = "Swap"; return; }
-    W.result = r; W.step = "done"; dropBal(); delete cache["/api/history"]; swap();
-  } catch (e) { btn.disabled = false; btn.textContent = "Swap"; err.textContent = e.message; }
+    const r = await withAuth(`Swap ${W.amount} ${W.from.symbol}`, auth => { btn.disabled = true; btn.innerHTML = '<i class="spin"></i> Swapping…'; return post("/api/swap/confirm", {...body, ...auth}); });
+    if (!r) { reset(); return; }
+    closeSheet();
+    W.result = {...r, quote: q, iso: new Date().toISOString()}; W.st = null; W.step = "done"; dropBal(); delete cache["/api/history"];
+    try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+    swap();
+  } catch (e) { reset(); if (err) err.textContent = e.message; }
+}
+function swDone() {
+  setBack(null);
+  view.innerHTML = `<div class="swwrap"><div class="page-h"><h3 style="margin-left:0">Swap</h3></div><div id="wdone">${swDoneBody()}</div></div>`;
+  swPoll();
+}
+function swDoneBody() {
+  const r = W.result, q = r.quote || {}, x = W.st || {}, k = x.state || "wait", step = x.step || 1;
+  const lbl = k === "ok" ? "Completed" : k === "bad" ? (/refund/.test(x.status || "") ? "Refunded" : "Failed") : step >= 2 ? "Exchanging" : "Processing";
+  const pill = `<span class="st-pill ${k === "ok" ? "st-ok" : k === "bad" ? "st-bad" : "st-wait"}">${lbl}</span>`;
+  const kv = (a, b) => b ? `<div class="kv"><span>${a}</span><span>${b}</span></div>` : "";
+  const cp = (v, m) => `<button class="cpy" aria-label="Copy" onclick="copyText(${esc(JSON.stringify(v))}, '${m}')">${ic("copy")}</button>`;
+  const st = [["Deposit sent", r.tx_hash ? `${short(r.tx_hash, 6, 6)} on ${r.from.network_name}` : `Paid from your ${r.from.network_name} wallet`, "dn"],
+    [`Exchanging on ${r.provider_name}`, k === "bad" ? (x.status || "Stopped") : step >= 2 ? "Converting " + r.from.symbol + " to " + r.to.symbol : "Waiting for the deposit to confirm", k === "bad" ? "bad" : step >= 3 ? "dn" : "on"],
+    [k === "bad" ? (lbl === "Refunded" ? "Refunded to your wallet" : "Swap stopped") : `${r.to.symbol} delivered`, k === "ok" ? (x.to_amount ? `${x.to_amount} ${r.to.symbol} received` : "Arrived") : k === "bad" ? "" : "Usually " + (q.eta || "a few minutes").replace("≈ ", ""), k === "ok" ? "dn" : k === "bad" ? "bad" : ""]];
+  return `<div class="rch"><div class="swpair">${pairLogo(r.from)}<span class="ar">${ic("back")}</span>${pairLogo(r.to)}</div>
+      <div class="rva">${esc(r.amount)} <span>${esc(r.from.symbol)}</span></div>
+      <div class="hint">${x.to_amount ? "Received " : "≈ "}${esc(x.to_amount || trim8(q.to_amount || 0))} ${esc(r.to.symbol)}${q.receive_usd && !x.to_amount ? " · " + usd(q.receive_usd) : ""}</div>${pill}</div>
+    <ol class="tl">${st.map(([t, s, c]) => `<li class="${c}"><i>${c === "dn" ? ic("check") : c === "bad" ? ic("x") : ""}</i><div><b>${esc(t)}</b><small>${esc(s)}</small></div></li>`).join("")}</ol>
+    <div class="kvbox">${kv("Status", pill)}${kv("Date", esc(r.time || fullTime(r.iso)))}
+      ${kv("You paid", `${esc(r.amount)} ${esc(r.from.symbol)} <small class="fiat">${esc(r.from.network_name)}</small>`)}
+      ${kv(x.to_amount ? "You received" : "You get (est.)", `${esc(x.to_amount || trim8(q.to_amount || 0))} ${esc(r.to.symbol)} <small class="fiat">${esc(r.to.network_name)}</small>`)}
+      ${kv("Rate", q.rate ? `1 ${esc(r.from.symbol)} = ${esc(trim8(q.rate))} ${esc(r.to.symbol)}` : "")}
+      ${kv("Network fee", q.fee ? `≈ ${esc(q.fee)} ${esc(q.fee_symbol)}` : "")}
+      ${kv("Route", esc(r.provider_name) + (q.tool && q.tool !== r.provider_name ? ` <small class="fiat">via ${esc(q.tool)}</small>` : ""))}
+      ${kv("Receive to", `<code>${esc(short(r.dest, 8, 8))}</code>${cp(r.dest, "Address copied")}`)}
+      ${kv("Order ID", `<code>${esc(short(r.id, 8, 6))}</code>${cp(r.id, "Order ID copied")}`)}
+      ${kv("Deposit tx", r.tx_hash ? `<code>${esc(short(r.tx_hash, 8, 8))}</code>${cp(r.tx_hash, "Hash copied")}` : "")}
+      ${kv("Delivery tx", x.settle_hash ? `<code>${esc(short(x.settle_hash, 8, 8))}</code>${cp(x.settle_hash, "Hash copied")}` : "")}</div>
+    <div class="rcb"><button class="btn" ${r.url ? "" : "disabled"} onclick="openLink(W.result.url)">${ic("ext")} Track order</button>
+      ${r.tx_url && r.tx_url !== r.url ? `<button class="btn ghost" onclick="openLink(W.result.tx_url)">${ic("ext")} Deposit tx</button>` : ""}
+      <button class="btn ghost" onclick="swAgain()">${ic("swap")} Swap again</button>
+      <button class="btn ghost" onclick="swStopTimers();W={};go('balances')">Done</button></div>`;
+}
+function swAgain() { haptic(); swStopTimers(); const f = W.result.from, t = W.result.to; W = {from: f, to: t, step: "main"}; swap(); }
+function swPoll() {
+  clearTimeout(WPOLL); const r = W.result; if (!r || !r.id) return; let n = 0;
+  const live = () => tab === "swap" && W.step === "done" && W.result === r;
+  const tick = async () => {
+    if (!live()) return;
+    try { W.st = await api(`/api/swap/status?id=${encodeURIComponent(r.id)}`, true); } catch (e) {}
+    if (!live()) return;
+    const el = document.getElementById("wdone"); if (el) el.innerHTML = swDoneBody();
+    if ((W.st || {}).state && W.st.state !== "wait") { delete cache["/api/history"]; dropBal(); try { tg && tg.HapticFeedback.notificationOccurred(W.st.state === "ok" ? "success" : "error"); } catch (e) {} return; }
+    if (++n < 180) WPOLL = setTimeout(tick, n < 12 ? 5000 : 10000);
+  };
+  WPOLL = setTimeout(tick, 1500);
 }
 
 
@@ -2482,6 +2722,18 @@ function startWeb() {
 setAcct();
 if (!initData) startWeb();
 else { applyPath(); loadMe().then(afterMe).catch(() => {}); }
+(function bootDone() {
+  const b = document.getElementById("boot"), t0 = Date.now(), v = document.getElementById("view"), au = document.getElementById("auth");
+  let done = false, mo;
+  const fin = () => {
+    if (done) return; done = true; if (mo) mo.disconnect();
+    setTimeout(() => { b.classList.add("done"); setTimeout(() => b.remove(), 500); }, Math.max(0, 950 - (Date.now() - t0)));
+  };
+  const ready = () => { if (v.children.length || au.classList.contains("on")) fin(); };
+  mo = new MutationObserver(ready);
+  mo.observe(v, {childList: true}); mo.observe(au, {attributes: true, attributeFilter: ["class"]});
+  setTimeout(fin, 8000); ready();
+})();
 </script>
 </body>
 </html>
