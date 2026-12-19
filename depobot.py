@@ -15418,22 +15418,67 @@ def _plain(text: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", text))
 
 
+def _email_clean(line: str) -> str:
+    """Plain email text: fancy-font letters back to ASCII, leading emoji/icons dropped."""
+    line = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]", "", unicodedata.normalize("NFKC", line or ""))
+    return re.sub(r"\s{2,}", " ", re.sub(r"^[^\w+\-−$≈]+", "", line)).strip()
+
+
+def _email_parts(text: str) -> dict:
+    """Split a Telegram notice into title, headline amount, label/value rows and notes."""
+    lines = [_email_clean(l) for l in _plain(text).split("\n")]
+    lines = [l for l in lines if l]
+    title = lines[0] if lines else "Vex"
+    amount, rows, notes = "", [], []
+    for line in lines[1:]:
+        m = re.match(r"^([A-Za-z][A-Za-z .]{0,18}):\s*(.+)$", line)
+        if m:
+            rows.append((m.group(1).strip(), m.group(2).strip()))
+        elif not amount and re.match(r"^[+\-−≈]?\s?[\d.,]+", line):
+            net = re.match(r"^(.*?)\s*\[(.+)\]$", line)
+            amount = net.group(1) if net else line
+            if net:
+                rows.insert(0, ("Network", net.group(2)))
+        elif "Sent from the Vex app" not in line:
+            notes.append(line)
+    low = title.lower()
+    if "fail" in low or "reject" in low:
+        tone, status = "bad", "Failed"
+    elif any(w in low for w in ("confirmed", "received", "completed", "delivered")):
+        tone, status = "ok", "Completed" if "received" not in low else "Received"
+    elif any(w in low for w in ("sent", "submitted", "processing")):
+        tone, status = "wait", "Processing"
+    else:
+        tone, status = "info", ""
+    usd = ""
+    if " ≈ " in amount:
+        amount, usd = (x.strip() for x in amount.split(" ≈ ", 1))
+        usd = "≈ " + usd
+    sym = re.search(r"\b([A-Z][A-Z0-9]{1,9})\b", amount)
+    return {"title": title, "amount": amount, "usd": usd, "rows": rows, "notes": notes, "tone": tone, "status": status,
+            "symbol": sym.group(1) if sym else ""}
+
+
 async def email_notify(user_id: int, subject: str, text: str, url: str = "", button: str = "View on Explorer"):
     """Alert for website-only accounts (no Telegram chat): send it by email."""
     auth = MINI_APP.get("auth")
     email = auth.email_for_user(user_id) if auth else None
     if not email:
         return False
-    lines = "".join(f"<div>{html.escape(l)}</div>" if l.strip() else "<div style='height:8px'></div>"
-                    for l in _plain(text).strip().split("\n")[1:])
+    parts = _email_parts(text)
+    subject = _email_clean(subject) or parts["title"]
+    if parts["amount"] and parts["amount"] not in subject and len(subject) < 40:
+        subject = f"{subject}: {parts['amount']}"
+    buttons = []
     if url:
-        lines += (f'<a href="{html.escape(url)}" style="display:inline-block;margin-top:18px;padding:12px 18px;'
-                  f'border-radius:12px;background:#8b5cf6;color:#fff;text-decoration:none;font-weight:700">'
-                  f'{html.escape(button)}</a>')
+        buttons.append(("Track swap" if "sideshift.ai/orders" in url else button, url, True))
     if MINI_APP_URL:
-        lines += (f'<div style="margin-top:16px"><a href="{html.escape(MINI_APP_URL)}" style="color:#2dd4bf">'
-                  f'Open Vex</a></div>')
-    return await auth.send_email(email, subject, auth.email_html(html.escape(subject), lines))
+        buttons.append(("Open Vex", MINI_APP_URL, not url))
+    body = auth.tx_email(parts["title"], parts["amount"], parts["symbol"], parts["rows"], parts["notes"],
+                         parts["tone"], parts["status"], buttons, preheader=subject, sub=parts["usd"])
+    plain = "\n".join([parts["title"], parts["amount"]] + [f"{k}: {v}" for k, v in parts["rows"]] + parts["notes"]
+                      + ([url] if url else []))
+    return await auth.send_email(email, subject, body, plain)
 
 
 async def _app_notify(user_id: int, text: str, url: str = "", markup=None):

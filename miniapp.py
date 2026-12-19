@@ -112,6 +112,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     _FILES = {"/og.png": (_BRAND, "og.png"), "/favicon.png": (_BRAND, "icon.png"),
               "/apple-touch-icon.png": (_BRAND, "icon-180.png"), "/icon-512.png": (_BRAND, "icon-512.png"),
               "/brand/icon.png": (_BRAND, "icon.png"),
+              "/brand/email-hero.jpg": (_BRAND, "email-hero.jpg"), "/brand/email-bg.png": (_BRAND, "email-bg.png"),
               "/demo.mp4": (_BRAND, "demo.mp4"), "/lottie.js": (os.path.join(_HERE, "assets", "js"), "lottie_light.min.js"), "/demo.jpg": (_BRAND, "demo.jpg"),
               "/fonts/Inter.ttf": (os.path.join(_HERE, "assets", "fonts"), "Inter.ttf"),
               "/fonts/JetBrainsMono.ttf": (os.path.join(_HERE, "assets", "fonts"), "JetBrainsMono.ttf")}

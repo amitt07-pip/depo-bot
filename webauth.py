@@ -5,6 +5,7 @@ Email-only accounts use negative user ids, so they never collide with Telegram i
 import asyncio
 import hashlib
 import hmac
+import html
 import logging
 import os
 import re
@@ -22,6 +23,10 @@ CODE_TTL = 15 * 60
 CODE_TRIES = 5
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[A-Za-z]{2,}$")
 RESEND_API = "https://api.resend.com/emails"
+
+
+def _esc(value) -> str:
+    return html.escape(str(value or ""), quote=True)
 
 
 def _hash_secret(value: str, salt: bytes) -> str:
@@ -171,37 +176,126 @@ class WebAuth:
     def app_url() -> str:
         return os.getenv("MINI_APP_URL", "").strip().rstrip("/")
 
-    def email_html(self, title: str, body: str, preheader: str = "", footer: str = "") -> str:
-        """Vex-branded, email-client-safe (tables + inline styles) layout."""
+    @staticmethod
+    def _asset(name: str) -> str:
+        """Absolute, cache-busted URL of a brand image (only when the site is public over https)."""
+        url = WebAuth.app_url()
+        if not url.startswith("https://"):
+            return ""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand", name)
+        try:
+            with open(path, "rb") as f:
+                ver = hashlib.sha1(f.read()).hexdigest()[:8]
+        except OSError:
+            ver = "1"
+        return f"{url}/brand/{name}?v={ver}"
+
+    @staticmethod
+    def email_button(label: str, href: str, primary: bool = True) -> str:
+        """Bulletproof (table based) button that renders in Gmail, Apple Mail and Outlook."""
+        bg, fg, border = ("#6e74ff", "#ffffff", "#6e74ff") if primary else ("#171b38", "#e6e8f5", "#2e3463")
+        return (f'<table role="presentation" cellpadding="0" cellspacing="0" style="display:inline-table;margin:6px 4px 0">'
+                f'<tr><td bgcolor="{bg}" style="border-radius:12px;border:1px solid {border};background:{bg};'
+                + ('background-image:linear-gradient(135deg,#8b5cf6,#6e74ff 55%,#4f8cff);' if primary else '')
+                + f'mso-padding-alt:13px 22px"><a href="{_esc(href)}" target="_blank" style="display:inline-block;'
+                f'padding:13px 22px;color:{fg};font-size:14px;font-weight:700;text-decoration:none;border-radius:12px;'
+                f'letter-spacing:.1px">{_esc(label)}</a></td></tr></table>')
+
+    def email_html(self, title: str, body: str, preheader: str = "", footer: str = "",
+                   badge: str = "", buttons=None) -> str:
+        """Vex-branded, email-client-safe (tables + inline styles) layout with a logo hero."""
         url = self.app_url()
-        logo = (f'<img src="{url}/brand/icon.png" width="40" height="40" alt="Vex" '
-                f'style="display:block;border:0;border-radius:11px">' if url.startswith("https://") else
-                '<div style="width:40px;height:40px;line-height:40px;text-align:center;border-radius:11px;'
-                'background:#6366f1;color:#fff;font-weight:800;font-size:20px">V</div>')
-        open_link = (f'<a href="{url}" style="color:#2dd4bf;text-decoration:none;font-weight:600">'
-                     f'{url.replace("https://", "")}</a>' if url else self.brand)
+        hero, bg, mark = self._asset("email-hero.jpg"), self._asset("email-bg.png"), self._asset("icon.png")
+        font = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        head = (f'<img src="{hero}" width="560" alt="Vex Wallet" style="display:block;width:100%;max-width:560px;'
+                f'height:auto;border:0;border-radius:24px 24px 0 0">' if hero else
+                f'<div style="padding:34px 0 30px;text-align:center;border-radius:24px 24px 0 0;background:#141737;'
+                f'background-image:radial-gradient(circle at 50% 60%,#3b3f99,#141737 70%)">'
+                f'<div style="color:#ffffff;font-size:30px;font-weight:800;letter-spacing:-.5px">{self.brand}'
+                f'<span style="color:#8d93b3;font-size:13px;letter-spacing:4px;font-weight:700">&nbsp;&nbsp;WALLET</span></div></div>')
+        btns = "".join(self.email_button(*b) for b in (buttons or []))
+        btns = f'<div style="margin-top:26px;text-align:center">{btns}</div>' if btns else ""
+        badge = (f'<div style="margin:0 0 14px">{badge}</div>' if badge else "")
+        logo = (f'<img src="{mark}" width="26" height="26" alt="" style="display:inline-block;vertical-align:middle;'
+                f'border:0;border-radius:8px">&nbsp;&nbsp;' if mark else "")
+        host = url.replace("https://", "").replace("http://", "")
+        links = []
+        if url:
+            links.append(f'<a href="{_esc(url)}" style="color:#9aa0ff;text-decoration:none;font-weight:600">Open Vex</a>')
+        bot = os.getenv("BOT_USERNAME", "UseVexBot").lstrip("@")
+        links.append(f'<a href="https://t.me/{_esc(bot)}" style="color:#9aa0ff;text-decoration:none;font-weight:600">Telegram</a>')
+        if url:
+            links.append(f'<a href="{_esc(url)}/settings" style="color:#9aa0ff;text-decoration:none;font-weight:600">Security</a>')
+        sep = '&nbsp;&nbsp;<span style="color:#3a3f66">&bull;</span>&nbsp;&nbsp;'
         footer = footer or "You're receiving this because this email is linked to a Vex account."
-        return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"><title>{title}</title></head>
-<body style="margin:0;padding:0;background:#070914">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#070914">{preheader}&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#070914;padding:32px 12px;font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
-<tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px">
-<tr><td style="padding:0 4px 18px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
-<td style="vertical-align:middle">{logo}</td>
-<td style="vertical-align:middle;padding-left:12px;color:#ffffff;font-size:20px;font-weight:800;letter-spacing:-.2px">{self.brand}
-<span style="color:#8d93b3;font-weight:600;font-size:13px;letter-spacing:.4px">&nbsp;WALLET</span></td>
-</tr></table></td></tr>
-<tr><td style="background:#121530;border:1px solid #262a4f;border-radius:22px;overflow:hidden">
-<div style="height:4px;background:#6366f1;background-image:linear-gradient(90deg,#8b5cf6,#6366f1,#2dd4bf);border-radius:22px 22px 0 0"></div>
-<div style="padding:30px 28px 28px">
-<h1 style="margin:0 0 10px;color:#ffffff;font-size:22px;line-height:1.3;font-weight:800">{title}</h1>
-<div style="color:#b8bddc;font-size:14px;line-height:1.65">{body}</div>
+        year = time.gmtime().tm_year
+        bg_attr = f' background="{bg}"' if bg else ""
+        bg_css = f"background-image:url('{bg}');background-repeat:repeat;" if bg else ""
+        return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light"><meta name="supported-color-schemes" content="dark light"><title>{title}</title>
+<style>@media (max-width:600px){{.vx-pad{{padding:26px 20px 24px!important}}.vx-h1{{font-size:22px!important}}}}a{{text-decoration:none}}</style></head>
+<body style="margin:0;padding:0;background:#070914;-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#070914">{preheader}{'&#8203;&nbsp;' * 40}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#070914"{bg_attr} style="background-color:#070914;{bg_css}font-family:{font}">
+<tr><td align="center" style="padding:36px 12px 28px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
+<tr><td bgcolor="#10132b" style="background:#10132b;border:1px solid #23284d;border-radius:24px;box-shadow:0 30px 80px rgba(0,0,0,.45)">
+{head}
+<div style="height:3px;background:#6e74ff;background-image:linear-gradient(90deg,#8b5cf6,#6e74ff,#3ee6c4)"></div>
+<div class="vx-pad" style="padding:34px 34px 32px">{badge}
+<h1 class="vx-h1" style="margin:0 0 12px;color:#ffffff;font-size:25px;line-height:1.25;font-weight:800;letter-spacing:-.3px">{title}</h1>
+<div style="color:#b8bddc;font-size:15px;line-height:1.65">{body}</div>{btns}
 </div></td></tr>
-<tr><td style="padding:20px 8px 0;text-align:center;color:#6b7194;font-size:12px;line-height:1.7">
-{footer}<br>{open_link} &nbsp;&middot;&nbsp; Multi-chain crypto wallet</td></tr>
+<tr><td style="padding:16px 6px 0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0d1024;border:1px solid #1d2142;border-radius:16px">
+<tr><td style="padding:13px 16px;color:#8d93b3;font-size:12.5px;line-height:1.55">
+<b style="color:#e6e8f5">&#128737;&#65039; Vex will never ask</b> for your PIN, recovery phrase, password or codes &mdash; by email, chat or phone.</td></tr></table></td></tr>
+<tr><td style="padding:24px 8px 0;text-align:center;color:#6b7194;font-size:12px;line-height:1.8">
+<div style="color:#ffffff;font-size:14px;font-weight:800;margin-bottom:6px">{logo}{self.brand} Wallet</div>
+<div style="margin-bottom:8px">{sep.join(links)}</div>
+{footer}<br>&copy; {year} Vex Wallet{(' &middot; ' + host) if host else ''}</td></tr>
 </table></td></tr></table></body></html>"""
+
+    @staticmethod
+    def email_pill(text: str, tone: str = "info") -> str:
+        fg, bg = {"ok": ("#34d399", "#10322a"), "bad": ("#f87171", "#3a1620"), "wait": ("#fbbf24", "#3a2d10"),
+                  "info": ("#a5b4fc", "#1e2150")}.get(tone, ("#a5b4fc", "#1e2150"))
+        return (f'<span style="display:inline-block;padding:5px 11px;border-radius:999px;background:{bg};color:{fg};'
+                f'font-size:11.5px;font-weight:800;letter-spacing:.6px;text-transform:uppercase">{_esc(text)}</span>')
+
+    @staticmethod
+    def email_rows(rows) -> str:
+        """Label / value details table (values that look like hashes or addresses wrap in monospace)."""
+        out = []
+        for i, (k, v) in enumerate(rows):
+            mono = bool(re.fullmatch(r"[0-9A-Za-z:_\-]{20,}", str(v).replace(" ", "")))
+            vs = ("font-family:'JetBrains Mono',SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;word-break:break-all"
+                  if mono else "font-size:14px")
+            line = "" if i == len(rows) - 1 else "border-bottom:1px solid #1f2447;"
+            out.append(f'<tr><td style="{line}padding:12px 16px;color:#8d93b3;font-size:13px;white-space:nowrap;vertical-align:top">'
+                       f'{_esc(k)}</td><td align="right" style="{line}padding:12px 16px;color:#f1f2fa;font-weight:600;{vs}">'
+                       f'{_esc(v)}</td></tr>')
+        return ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:22px;'
+                f'background:#0b0e22;border:1px solid #23284d;border-radius:16px;border-collapse:separate">{"".join(out)}</table>')
+
+    def tx_email(self, title: str, amount: str = "", symbol: str = "", rows=(), notes=(), tone: str = "info",
+                 status: str = "", buttons=None, preheader: str = "", sub: str = "") -> str:
+        """Transaction / account notice: status pill, big amount with coin logo, details and buttons."""
+        url = self.app_url()
+        coin = (f'<img src="{url}/logo/{_esc(symbol.upper())}.png" width="56" height="56" alt="{_esc(symbol)}" '
+                f'style="display:block;margin:0 auto 12px;border:0;border-radius:50%">'
+                if symbol and url.startswith("https://") else "")
+        color = {"ok": "#34d399", "bad": "#f87171"}.get(tone, "#ffffff")
+        hero = (f'<div style="margin:22px 0 4px;padding:24px 16px;text-align:center;background:#0b0e22;'
+                f'background-image:radial-gradient(circle at 50% 0%,#1e2257,#0b0e22 70%);border:1px solid #23284d;'
+                f'border-radius:18px">{coin}<div style="color:{color};font-size:30px;font-weight:800;letter-spacing:-.5px;'
+                f'line-height:1.2;word-break:break-word">{_esc(amount)}</div>'
+                + (f'<div style="margin-top:6px;color:#8d93b3;font-size:14px;font-weight:600">{_esc(sub)}</div>' if sub else "")
+                + '</div>' if amount else "")
+        note = "".join(f'<div style="margin-top:14px;color:#8d93b3;font-size:13px">{_esc(n)}</div>' for n in notes)
+        body = hero + (self.email_rows(rows) if rows else "") + note
+        return self.email_html(_esc(title), body, preheader=preheader or title,
+                               badge=self.email_pill(status, tone) if status else "", buttons=buttons)
 
     def code_email(self, code: str, purpose: str, ip: str = "") -> tuple:
         """(subject, html, text) for a verification / password-reset code."""
@@ -210,27 +304,30 @@ class WebAuth:
         lead = ("Welcome to Vex! Enter this code on the sign-up screen to finish creating your account."
                 if verify else "Use this code to set a new password for your Vex account.")
         cells = "".join(
-            f'<td style="padding:0 4px"><div style="width:44px;height:56px;line-height:56px;text-align:center;'
-            f'background:#0b0e22;border:1px solid #343a6b;border-radius:12px;color:#ffffff;font-size:28px;'
-            f'font-weight:800;font-family:\'JetBrains Mono\',SFMono-Regular,Menlo,Consolas,monospace">{c}</div></td>'
+            f'<td style="padding:0 3px"><div style="width:46px;height:60px;line-height:60px;text-align:center;'
+            f'background:#0b0e22;background-image:linear-gradient(180deg,#171b3d,#0b0e22);border:1px solid #3a4180;'
+            f'border-radius:13px;color:#ffffff;font-size:30px;font-weight:800;'
+            f'font-family:\'JetBrains Mono\',SFMono-Regular,Menlo,Consolas,monospace">{c}</div></td>'
             for c in code)
         now = time.gmtime(time.time() + 19800)
         when = time.strftime("%d %b %Y, %I:%M %p IST", now)
-        meta = f"{when}" + (f" &middot; IP {ip}" if ip and ip != "?" else "")
+        rows = [("Requested", when)] + ([("IP address", ip)] if ip and ip != "?" else []) + [("Expires", "In 15 minutes")]
         body = f"""{lead}
-<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:26px auto 10px"><tr>{cells}</tr></table>
-<div style="text-align:center;margin:0 0 24px"><span style="display:inline-block;padding:6px 12px;border-radius:999px;
-background:#1b2a3a;color:#5eead4;font-size:12px;font-weight:700">&#9201; Expires in 15 minutes</span></div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0d1028;border:1px solid #262a4f;border-radius:14px">
-<tr><td style="padding:14px 16px;font-size:13px;line-height:1.6;color:#b8bddc">
-<b style="color:#fbbf24">&#128274; Keep this code private.</b> Vex will never ask for it by phone, chat or email.
+<div style="margin:26px 0 6px;padding:22px 10px 18px;background:#0b0e22;background-image:radial-gradient(circle at 50% 0%,#1e2257,#0b0e22 75%);border:1px solid #23284d;border-radius:18px;text-align:center">
+<div style="color:#8d93b3;font-size:11.5px;font-weight:800;letter-spacing:1.6px;margin-bottom:14px">YOUR {'VERIFICATION' if verify else 'RESET'} CODE</div>
+<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto"><tr>{cells}</tr></table>
+<div style="margin-top:14px;color:#6b7194;font-size:12px">Tip: on your phone, press and hold to copy <b style="color:#c7cbe8;font-family:'JetBrains Mono',Menlo,monospace;letter-spacing:2px">{code}</b></div></div>
+{self.email_rows(rows)}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:16px;background:#2a2110;border:1px solid #4a3a16;border-radius:14px">
+<tr><td style="padding:13px 16px;font-size:13px;line-height:1.6;color:#e9d9b0">
+<b style="color:#fbbf24">&#128274; Keep this code private.</b> Anyone with it can {'use your email on Vex' if verify else 'change your password'}.
 {'' if verify else '<br>Changing your password logs you out on other devices.'}</td></tr></table>
-<div style="margin-top:18px;font-size:12px;color:#6b7194">Requested {meta}<br>
-Didn't request this? You can safely ignore this email.</div>"""
+<div style="margin-top:16px;font-size:12.5px;color:#6b7194">Didn't request this? You can safely ignore this email &mdash; nothing changes without the code.</div>"""
         subject = f"{code} is your {self.brand} {'verification' if verify else 'reset'} code"
         text = (f"{title}\n\n{lead}\n\nYour code: {code}\nIt expires in 15 minutes.\n\n"
                 f"Never share this code. Didn't request it? Ignore this email.\n\n{self.app_url()}")
-        return subject, self.email_html(title, body, preheader=f"Your {self.brand} code is {code}"), text
+        badge = self.email_pill("Verification" if verify else "Password reset", "info")
+        return subject, self.email_html(title, body, preheader=f"Your {self.brand} code is {code}", badge=badge), text
 
     async def send_code(self, email: str, purpose: str, ip: str = "") -> str:
         """Email a fresh 6-digit code. Returns an error message or ''."""

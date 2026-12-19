@@ -577,6 +577,14 @@ background:radial-gradient(520px 380px at 50% 42%,rgba(110,116,255,.2),transpare
 .swrv .ar{color:var(--muted)}.swrv .ar svg.i{transform:rotate(180deg)}
 .swpair{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:12px}.swpair .logo{width:48px;height:48px}.swpair .ar{color:var(--muted)}
 @media(min-width:960px){.swwrap{max-width:560px;margin:0 auto}}
+#navl{position:fixed;inset:0;z-index:5;display:grid;place-items:center;align-content:center;gap:22px;pointer-events:none;
+background:radial-gradient(420px 300px at 50% 45%,rgba(110,116,255,.14),transparent 70%),var(--bg);opacity:0;visibility:hidden;transition:opacity .25s ease,visibility .25s}
+nav.tabs,.tabs{z-index:7}
+#navl.on{opacity:1;visibility:visible;transition:opacity .12s ease}
+#navl .vxbox{width:62px;height:62px}
+#navl .bar{width:84px;height:3px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+#navl .bar i{display:block;width:40%;height:100%;border-radius:3px;background:linear-gradient(90deg,#8f95ff,#3ee6c4);animation:vxbar 1.1s cubic-bezier(.6,0,.4,1) infinite}
+@media(prefers-reduced-motion:reduce){#navl .bar i{animation:none}}
 </style>
 </head>
 <body>
@@ -1237,7 +1245,7 @@ async function homeActivity() {
   } catch (e) {}
 }
 function assetOpen(i) {
-  const h = _hold[i]; if (!h) return; haptic(); window._asset = h; window._aaddr = ""; assetView = true;
+  const h = _hold[i]; if (!h) return; navLoad(); haptic(); window._asset = h; window._aaddr = ""; assetView = true;
   setPath(`/token/${encodeURIComponent(h.network)}/${encodeURIComponent(h.symbol)}`);
   setBack(() => { setBack(null); assetView = false; renderBalances(cache["/api/balances"] || savedBalances(), false); scrollTo(0, 0); });
   const unit = unitOf(h), c = h.change_24h;
@@ -2690,7 +2698,29 @@ async function submitQuiz() {
   catch (e) { Q.picks = {}; renderQuiz(e.message); }
 }
 
+let NAVSEQ = 0;
+function navLoad() {
+  if (document.getElementById("boot")) return;
+  const my = ++NAVSEQ, t0 = Date.now();
+  let o = document.getElementById("navl");
+  if (!o) { o = document.createElement("div"); o.id = "navl"; o.setAttribute("aria-hidden", "true"); document.body.appendChild(o); }
+  o.innerHTML = '<div class="vxbox">' + vxMark("nv" + my) + '</div><div class="bar"><i></i></div>';
+  o.classList.add("on");
+  let changed = false;
+  const mo = new MutationObserver(() => { changed = true; });
+  mo.observe(view, {childList: true, subtree: true});
+  const check = () => {
+    if (my !== NAVSEQ) return mo.disconnect();
+    const ready = changed && view.children.length && !view.querySelector(".skel");
+    if (ready || Date.now() - t0 > 1800) {
+      mo.disconnect();
+      setTimeout(() => { if (my === NAVSEQ) o.classList.remove("on"); }, Math.max(0, 450 - (Date.now() - t0)));
+    } else setTimeout(check, 50);
+  };
+  setTimeout(check, 30);
+}
 function go(t) {
+  if (t !== tab || assetView) navLoad();
   if (t === "deposit" && tab !== "deposit") { depTok = depNet = null; depQuery = ""; if (depPreset) { [depTok, depNet] = depPreset; depPreset = null; } }
   scrollTo(0, 0);
   if (t === "send" && tab !== "send" && S.step === "done") sendReset();
