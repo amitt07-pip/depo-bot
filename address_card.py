@@ -454,6 +454,10 @@ BANNER_ACCENTS = {
 
 def _glyph_tile(name, size, accent):
     """Accent gradient rounded tile with a white feature glyph (drawn at 3x, downsampled)."""
+    if name == "welcome":
+        mark = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "brand", "icon-tile.png")
+        if os.path.exists(mark):
+            return Image.open(mark).convert("RGBA").resize((size, size), Image.LANCZOS)
     k = 3
     S = size * k
     top = tuple(min(255, int(c + (255 - c) * 0.35)) for c in accent)
