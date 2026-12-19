@@ -416,6 +416,83 @@ box-shadow:0 20px 60px rgba(110,116,255,.55);transform:scale(.3) rotate(-25deg);
 @keyframes boxOut{to{opacity:0;transform:translateY(30px) scale(.95);filter:blur(6px)}}
 .auth .abg.fin{animation:abgIn .9s ease both}
 @keyframes abgIn{from{opacity:0}to{opacity:1}}
+
+/* send flow + receipts */
+.sstp{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:-2px 2px 16px}
+.sstp div{display:flex;flex-direction:column;gap:6px;font-size:11px;font-weight:700;color:var(--dim)}
+.sstp i{height:3px;border-radius:2px;background:var(--card3);transition:background .3s}
+.sstp .dn i{background:rgba(110,116,255,.55)}.sstp .on i{background:var(--accent)}.sstp .on,.sstp .dn{color:var(--muted)}.sstp .on{color:var(--text)}
+.shead{display:flex;justify-content:space-between;align-items:flex-end;margin:0 4px 12px}.shead small{display:block;color:var(--muted);font-size:12px;font-weight:600}
+.shead b{font-size:22px;letter-spacing:-.4px}.shead span{color:var(--muted);font-size:12px;font-weight:600}
+.ascard{display:flex;align-items:center;gap:12px;padding:14px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.amtbox{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;transition:border-color .2s,box-shadow .2s}
+.amtbox:focus-within{border-color:rgba(110,116,255,.7);box-shadow:0 0 0 4px rgba(110,116,255,.12)}.amtbox.over{border-color:rgba(234,57,67,.6)}
+.amtbox .ah{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px;font-weight:600}
+.lnk{display:inline-flex;align-items:center;gap:5px;border:0;background:var(--card3);color:var(--text);border-radius:8px;padding:5px 9px;font-weight:700;font-size:12px}.lnk svg.i{width:13px;height:13px}
+.amtin{display:flex;align-items:center;gap:8px;margin-top:10px}
+.amtin input{flex:1;min-width:0;background:transparent;border:0;outline:none;color:var(--text);font:800 34px/1.15 Inter,system-ui,sans-serif;letter-spacing:-.8px;font-variant-numeric:tabular-nums}
+.amtin input::placeholder{color:var(--dim)}.amtin .cur{font-size:30px;font-weight:800;color:var(--muted)}
+.amtin .unit{font-weight:800;font-size:15px;color:var(--muted)}
+.maxb{border:0;background:rgba(110,116,255,.16);color:#b3b7ff;border-radius:9px;padding:7px 11px;font-weight:800;font-size:12px}
+.af{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:12px;margin-top:8px;flex-wrap:wrap}.af b{color:var(--text);font-weight:700}
+.pcts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)}
+.pcts button{border:1px solid var(--line);background:var(--card2);border-radius:10px;padding:8px 0;font-weight:700;font-size:12px}
+.pcts button:active{transform:scale(.97)}
+.rcp{display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.rcp b{font-size:14px}.rcp .mono{color:var(--muted);margin-top:2px}
+.note{display:flex;gap:10px;align-items:flex-start;margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:12.5px;line-height:1.5;color:var(--muted);text-align:left}
+.note svg.i{width:17px;height:17px;flex:none;margin-top:1px;color:#a5a9ff}.note b{color:var(--text)}
+.note.warn{background:rgba(245,165,36,.07);border-color:rgba(245,165,36,.28)}.note.warn svg.i{color:var(--warn)}
+.rvh,.rch{text-align:center;padding:6px 0 16px}.rvh .logo,.rch .logo{width:56px;height:56px;margin:0 auto}
+.rvh .logo img.main,.rvh .logo .ph{width:56px;height:56px}.rvh .logo img.badge{width:22px;height:22px}
+.rva{font-size:32px;font-weight:800;letter-spacing:-.8px;margin-top:12px;font-variant-numeric:tabular-nums;line-height:1.15;word-break:break-word}
+.rva span{color:var(--muted);font-size:20px;letter-spacing:-.3px}
+.rch .st-pill{margin-top:10px;font-size:12px;padding:4px 10px}
+.rci{width:72px;height:72px;border-radius:50%;margin:4px auto 0;display:grid;place-items:center;position:relative}
+.rci svg.i{width:30px;height:30px;stroke-width:2.4}
+.rci.ok{background:rgba(22,199,132,.14);color:var(--good);animation:pop .45s cubic-bezier(.2,1.6,.4,1)}
+.rci.bad{background:rgba(234,57,67,.14);color:var(--bad)}.rci.wait{background:rgba(110,116,255,.14);color:#a5a9ff}
+.rci .ring{position:absolute;inset:-4px;border-radius:50%;border:3px solid rgba(110,116,255,.25);border-top-color:var(--accent);animation:rot 1s linear infinite}
+@keyframes pop{from{transform:scale(.5);opacity:0}to{transform:none;opacity:1}}
+.tl{list-style:none;margin:0 0 14px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.tl li{display:flex;gap:12px;position:relative;padding-bottom:16px}.tl li:last-child{padding-bottom:0}
+.tl li:not(:last-child):after{content:"";position:absolute;left:10px;top:24px;bottom:2px;width:2px;background:var(--card3)}
+.tl li.dn:not(:last-child):after{background:rgba(22,199,132,.5)}
+.tl i{width:22px;height:22px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--card3);border:2px solid var(--card3)}
+.tl i svg.i{width:13px;height:13px;stroke-width:3}
+.tl .dn i{background:var(--good);border-color:var(--good);color:#06110c}.tl .bad i{background:var(--bad);border-color:var(--bad);color:#fff}
+.tl .on i{background:transparent;border-color:var(--accent);box-shadow:0 0 0 4px rgba(110,116,255,.15);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 7px rgba(110,116,255,.05)}}
+.tl b{display:block;font-size:13.5px}.tl small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.tl li:not(.dn):not(.on):not(.bad) b{color:var(--muted)}
+.kvs{display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:0}.kvs b{font-size:13px}.kvs small{color:var(--muted);font-weight:500}
+.addrfull{word-break:break-all;text-align:right;line-height:1.45;max-width:230px}
+.kv>span:last-child{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;min-width:0}
+.fiat{color:var(--muted);font-weight:500;font-size:12px;margin-left:4px}
+.netv{display:inline-flex;align-items:center;gap:6px}.netv img{width:18px;height:18px;border-radius:50%}
+.rcb{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}.rcb .btn{flex:1 1 40%;min-width:0;margin:0}.rcb .btn:first-child{flex-basis:100%}
+.shx{position:absolute;top:14px;right:14px;width:32px;height:32px;border-radius:50%;border:0;background:var(--card2);color:var(--muted);display:none;place-items:center}.shx svg.i{width:16px;height:16px}
+/* dashboard side panel */
+.dash{display:block}.dside{display:none}
+.pcard{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px}
+.pcard h4{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;font-weight:700;margin-bottom:14px;display:flex;justify-content:space-between}
+.pcard h4 a{color:var(--teal);text-transform:none;letter-spacing:0;text-decoration:none;cursor:pointer}
+.abar{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px;background:var(--card3);margin-bottom:14px}
+.arow{display:flex;align-items:center;gap:10px;font-size:13px;padding:6px 0}.arow i{width:9px;height:9px;border-radius:3px;flex:none}
+.arow span{flex:1;font-weight:600}.arow em{font-style:normal;color:var(--muted);font-variant-numeric:tabular-nums}
+.secrow{display:flex;align-items:center;gap:10px;padding:9px 0;font-size:13px;font-weight:600;border-bottom:1px solid var(--line)}.secrow:last-child{border-bottom:0}
+.secrow svg.i{width:17px;height:17px}.secrow span{flex:1}.secrow em{font-style:normal;font-size:12px}
+.pcard .list{border:0;border-radius:0;margin:0 -18px -18px;background:transparent}
+/* focus + hover */
+:focus-visible{outline:2px solid rgba(143,149,255,.9);outline-offset:2px;border-radius:8px}
+@media(hover:hover){button.item:hover,.srow:hover{background:var(--card2)}.act:hover b{border-color:var(--line2);transform:translateY(-1px)}
+.btn:hover{filter:brightness(1.08)}.pill:hover,.pcts button:hover,.net:hover,.tokbtn:hover{border-color:var(--line2)}.gift:hover{border-color:var(--line2);transform:translateY(-2px)}}
+.gift{transition:transform .15s,border-color .15s}
+/* tablet: centred column with bottom bar */
+@media(min-width:600px) and (max-width:959px){
+main,.top,.ptr{max-width:640px;margin-left:auto;margin-right:auto}.top{padding-left:0;padding-right:0}
+.tabs{padding-left:max(8px,calc(50% - 320px));padding-right:max(8px,calc(50% - 320px))}
+.hval{font-size:44px}.toast{bottom:110px}}
 /* desktop */
 @media(min-width:960px){
 body{padding:0 32px 48px 280px}
@@ -433,7 +510,24 @@ main,.top,.ptr{max-width:720px;margin-left:auto;margin-right:auto}
 .sheet.on{transform:translateY(-50%);opacity:1;pointer-events:auto}
 .grab{display:none}
 .acct b{max-width:none}
+.shx{display:grid}
+.addrfull{max-width:380px}
+.rvh,.rch{padding-top:0}
 }
+@media(min-width:1140px){
+body.wide main,body.wide .top,body.wide .ptr{max-width:1120px}
+.dash{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
+.dside{display:flex;flex-direction:column;gap:16px;position:sticky;top:86px;padding-top:18px}
+.hero{background:radial-gradient(120% 140% at 0% 0%,rgba(110,116,255,.16),transparent 55%),var(--card);border:1px solid var(--line);border-radius:24px;padding:26px 28px;margin-top:10px}
+.dmain .acts{margin-top:20px}
+.tgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:28px;align-items:start}
+.tgrid .tside>.section:first-child{margin-top:4px}
+.tgrid .ahead{text-align:left;display:flex;align-items:center;gap:16px;padding:8px 0}.tgrid .ahead .logo{margin:0}.tgrid .ahead .bal{margin-top:0}
+.tgrid .acts{justify-content:start}
+.chart{height:240px}
+}
+@media(min-width:1600px){body{padding-left:300px}.tabs{width:268px}.sheet{left:268px}}
+
 </style>
 </head>
 <body>
@@ -783,7 +877,8 @@ function renderBalances(d, updating) {
   _hold = [...d.holdings].sort((a, b) => Number(b.value) - Number(a.value));
   const total = money(d.total), cut = total.lastIndexOf(".");
   const big = HIDE ? esc(cur.symbol) + "••••••" : `${esc(total.slice(0, cut))}<small>${esc(total.slice(cut))}</small>`;
-  view.innerHTML = `${securityBanner()}
+  document.body.classList.add("wide");
+  view.innerHTML = `<div class="dash"><div class="dmain">${securityBanner()}
     <section class="hero"><div class="hlabel">Total balance <button onclick="toggleHide()" aria-label="Hide balance">${ic(HIDE ? "eyeoff" : "eye")}</button></div>
       <div class="hval">${big}</div>
       <div class="hchg ${diff >= 0 ? "pos" : "neg"}">${HIDE ? "••••" : (diff >= 0 ? "+" : "−") + money(Math.abs(diff))} (${pct(chg)}) <span>24h</span></div>
@@ -796,13 +891,41 @@ function renderBalances(d, updating) {
     <div class="seg"><button class="${homeSeg === "tokens" ? "on" : ""}" onclick="homeTab('tokens')">Tokens</button>
       <button class="${homeSeg === "activity" ? "on" : ""}" onclick="homeTab('activity')">Activity</button>
       <button class="${homeSeg === "gifts" ? "on" : ""}" onclick="homeTab('gifts')">Gifts</button></div>
-    <div id="homeList">${homeSeg === "tokens" ? tokenRows(d) : '<div class="list">' + skeleton(3) + "</div>"}</div>`;
+    <div id="homeList">${homeSeg === "tokens" ? tokenRows(d) : '<div class="list">' + skeleton(3) + "</div>"}</div></div>
+    <aside class="dside">${sidePanel(d)}</aside></div>`;
+  if (matchMedia("(min-width:1140px)").matches) sideActivity();
   if (homeSeg === "activity") homeActivity();
   if (homeSeg === "gifts") homeGifts();
   if (pendingToken) {
     const i = _hold.findIndex(h => h.network === pendingToken[0] && h.symbol.toUpperCase() === pendingToken[1]);
     if (i >= 0) { pendingToken = null; assetOpen(i); } else if (!updating) pendingToken = null;
   }
+}
+const ACOL = ["#6e74ff", "#16c784", "#f5a524", "#e8538f", "#2fb5d2", "#8b93a6"];
+function sidePanel(d) {
+  const tot = Number(d.total) || 0, held = _hold.filter(h => Number(h.value) > 0);
+  const top = held.slice(0, 5), rest = held.slice(5).reduce((s, h) => s + Number(h.value), 0);
+  const parts = top.map(h => [h.symbol + (held.filter(x => x.symbol === h.symbol).length > 1 ? " · " + h.network_name : ""), Number(h.value)]);
+  if (rest > 0) parts.push(["Other", rest]);
+  const alloc = tot > 0 && parts.length ? `<div class="abar">${parts.map(([, v], i) => `<i style="flex:${v};background:${ACOL[i % 6]}"></i>`).join("")}</div>
+    ${parts.map(([n, v], i) => `<div class="arow"><i style="background:${ACOL[i % 6]}"></i><span>${esc(n)}</span><em>${HIDE ? "••" : (v / tot * 100).toFixed(1) + "%"}</em></div>`).join("")}`
+    : `<div class="hint" style="text-align:left">Deposit crypto to see how your portfolio is split.</div>`;
+  const ok = (good, t, yes, no, fn) => `<div class="secrow" ${fn ? `style="cursor:pointer" onclick="${fn}"` : ""}>${ic(good ? "shield" : "warn")}<span>${t}</span><em class="${good ? "pos" : ""}" style="${good ? "" : "color:var(--warn)"}">${good ? yes : no}</em></div>`;
+  const sec = me ? ok(me.has_pin, "PIN lock", "On", "Set up", me.has_pin ? "" : "setupPin()") +
+    ok(!me.has_phrase || me.backup_verified, "Recovery phrase", "Backed up", "Back up", "go('more');moreOpen('backup')") +
+    ok((me.bio || []).length, "Biometrics", "On", "Off", "go('more');moreOpen('security')") : "";
+  return `<div class="pcard"><h4>Allocation</h4>${alloc}</div>
+    ${sec ? `<div class="pcard"><h4>Security</h4>${sec}</div>` : ""}
+    <div class="pcard"><h4>Recent activity <a onclick="go('history')">See all</a></h4><div class="list" id="dact">${'<div class="skel"></div>'.repeat(3)}</div></div>`;
+}
+async function sideActivity() {
+  try {
+    const d = await api("/api/history");
+    if (tab !== "balances" || assetView) return;
+    historyItems = d.items.slice(0, 6);
+    const el = document.getElementById("dact");
+    if (el) el.innerHTML = historyItems.slice(0, 5).map(txRow).join("") || '<div class="empty">No transactions yet.</div>';
+  } catch (e) { const el = document.getElementById("dact"); if (el) el.innerHTML = '<div class="empty">Couldn\'t load activity.</div>'; }
 }
 function tokenRows(d) {
   const rows = _hold.map((h, i) => {
@@ -1054,8 +1177,9 @@ function assetOpen(i) {
   setPath(`/token/${encodeURIComponent(h.network)}/${encodeURIComponent(h.symbol)}`);
   setBack(() => { setBack(null); assetView = false; renderBalances(cache["/api/balances"] || savedBalances(), false); scrollTo(0, 0); });
   const unit = unitOf(h), c = h.change_24h;
+  document.body.classList.add("wide");
   view.innerHTML = `<div class="page-h"><a href="#" onclick="goBack();return false">${ic("back")}</a><h3>${esc(h.symbol)}</h3><span class="tag">${esc(h.network_name)}</span></div>
-    <div class="ahead">${logo(h.symbol, h.native ? null : h.network_symbol)}
+    <div class="tgrid"><div class="tmain"><div class="ahead">${logo(h.symbol, h.native ? null : h.network_symbol)}
       <div class="bal">${HIDE ? "••••" : fmtAmt(h.amount)} ${esc(h.symbol)}</div><div class="bv">${M(h.value)}</div></div>
     <div class="acts">
       <button class="act" onclick="assetGo('deposit')"><b>${ic("receive")}</b>Receive</button>
@@ -1066,13 +1190,13 @@ function assetOpen(i) {
         <div class="mc ${c == null ? "" : c >= 0 ? "pos" : "neg"}" id="mc">${c == null ? "—" : pct(c)} <i>24h</i></div></div><div class="mt" id="mtip"></div></div>
       <div class="chart ld" id="chart"><div class="csk"></div></div>
       <div class="rng" id="mrng">${[["1d", "1D"], ["7d", "1W"], ["30d", "1M"], ["365d", "1Y"]].map(([r, t]) => `<button data-r="${r}" class="${r === CH.range ? "on" : ""}" onclick="haptic();loadChart(${esc(JSON.stringify(h.symbol))},'${r}')">${t}</button>`).join("")}</div>
-      <div class="mstats"><div><small>Low</small><b id="mlo">—</b></div><div><small>High</small><b id="mhi">—</b></div><div><small>Change</small><b id="mch">—</b></div></div></div>
-    <div class="section"><span>Details</span></div>
+      <div class="mstats"><div><small>Low</small><b id="mlo">—</b></div><div><small>High</small><b id="mhi">—</b></div><div><small>Change</small><b id="mch">—</b></div></div></div></div>
+    <div class="tside"><div class="section"><span>Details</span></div>
     <div class="kvbox"><div class="kv"><span>Network</span><span>${esc(h.network_name)}</span></div>
       <div class="kv"><span>Type</span><span>${h.native ? "Native coin" : "Token on " + esc(h.network_name)}</span></div>
       <div class="kv"><span>Your address</span><span id="aaddr">…</span></div>
       <div class="kv"><span>Holdings value</span><span>${M(h.value)}</span></div></div>
-    <div class="section"><span>Activity</span></div><div id="aact"><div class="list">${skeleton(2)}</div></div>`;
+    <div class="section"><span>Activity</span></div><div id="aact"><div class="list">${skeleton(2)}</div></div></div></div>`;
   scrollTo(0, 0);
   CH.unit = unit; CH.c24 = c; loadChart(h.symbol, CH.range);
   api("/api/deposit").then(d => {
@@ -1291,23 +1415,43 @@ async function historyView(force) {
       <div class="seg" style="margin-top:0">${seg}</div>${html || '<div class="list"><div class="empty">No transactions yet.</div></div>'}`;
   } catch (e) { fail(e); }
 }
+function txKV(i, n) {
+  const x = i.live || {}, sw = i.kind === "swap" || i.kind === "convert", [, label] = kindOf(i);
+  const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><span>${v}</span></div>` : "";
+  const cp = (key, m) => `<button class="cpy" aria-label="Copy" onclick="txCopy(${n}, '${key}', '${m}')">${ic("copy")}</button>`;
+  const from = i.from || x.from, to = i.to || x.to;
+  const pill = `<span class="st-pill ${stCls(i.status)}">${esc(i.status)}</span>`;
+  return kv("Type", label) + kv("Status", pill) + kv("Date", esc(fullTime(i.iso) || i.time)) + kv("Asset", esc(i.asset)) +
+    kv("Network", i.network ? netChip(i.network_symbol || i.asset, i.network_name || i.network) : "") +
+    kv("From", from ? `<code>${esc(short(from, 8, 8))}</code>${cp("from", "Address copied")}` : "") +
+    kv("To", to ? `<code>${esc(short(to, 8, 8))}</code>${cp("to", "Address copied")}` : "") +
+    (i.hash && !sw && !i.live ? kv("On-chain details", `<span style="color:var(--muted)"><i class="spin"></i> Loading…</span>`) : "") +
+    kv("Network fee", x.fee ? `${esc(x.fee)} ${esc(x.fee_symbol)}` : "") +
+    kv("Confirmations", x.state === "confirmed" ? (x.confirmations || 1).toLocaleString() : x.state === "pending" ? "Waiting for the network" : "") +
+    kv("Block", x.block ? "#" + Number(x.block).toLocaleString() : "") +
+    kv(sw ? "Order / deposit tx" : "Transaction hash", i.hash ? `<code>${esc(short(i.hash, 8, 8))}</code>${cp("hash", "Hash copied")}` : "");
+}
+function txCopy(n, k, m) { const i = historyItems[n]; if (!i) return; copyText(i[k] || (i.live || {})[k] || "", m); }
 function openTx(n) {
   const i = historyItems[n]; if (!i) return;
   haptic();
   const [icon, label, dir] = kindOf(i);
   const v = parseFloat(i.amount), sw = i.kind === "swap" || i.kind === "convert";
-  const amt = sw ? esc(i.amount) : (v > 0 ? "+" : "") + esc(i.amount) + " " + esc(i.asset);
-  const kv = (k, val) => val ? `<div class="kv"><span>${k}</span><span>${val}</span></div>` : "";
-  document.getElementById("sheet").innerHTML = `<div class="grab"></div>
+  const amt = sw ? esc(i.amount) : (v > 0 ? "+" : "") + esc(i.amount) + " <span>" + esc(i.asset) + "</span>";
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div><button class="shx" aria-label="Close" onclick="closeSheet()">${ic("x")}</button>
     <div class="logo" style="width:56px;height:56px;margin:6px auto 12px"><div class="ph ${dir}" style="width:56px;height:56px">${ic(icon)}</div></div>
-    <h2 class="${sw ? "" : v < 0 ? "neg" : "pos"}">${amt}</h2>
-    <div class="st">${label} · <span class="st-pill ${stCls(i.status)}">${esc(i.status)}</span></div>
-    <div class="kvbox">${kv("Type", label)}${kv("Asset", esc(i.asset))}${kv("Network", esc(i.network_name || i.network))}${kv("Date", esc(i.time))}${kv("Status", esc(i.status))}
-    ${kv(sw ? "Order / deposit tx" : "Transaction hash", i.hash ? `<code>${esc(i.hash.slice(0, 10))}…${esc(i.hash.slice(-6))}</code><button class="cpy" aria-label="Copy" onclick="copyText(historyItems[${n}].hash, 'Hash copied')">${ic("copy")}</button>` : "")}</div>
+    <h2 class="rva ${sw ? "" : v < 0 ? "neg" : "pos"}">${amt}</h2>
+    <div class="st">${label} · ${esc(i.network_name || i.network || "")}</div>
+    <div class="kvbox" id="txkv">${txKV(i, n)}</div>
     <div class="btns">
       <button class="btn ghost" onclick="closeSheet()">Close</button>
       <button class="btn" ${i.url ? "" : "disabled"} onclick="openLink(historyItems[${n}].url)">${ic("ext")} ${sw ? "Track order" : "Explorer"}</button></div>`;
   document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
+  if (i.hash && !sw && i.network && !i.live) {
+    api(`/api/tx/status?network=${encodeURIComponent(i.network)}&hash=${encodeURIComponent(i.hash)}`, true)
+      .then(x => { i.live = x; }).catch(() => { i.live = {}; })
+      .then(() => { const el = document.getElementById("txkv"); if (el && historyItems[n] === i) el.innerHTML = txKV(i, n); });
+  }
 }
 function closeSheet() { document.getElementById("shade").classList.remove("on"); document.getElementById("sheet").classList.remove("on"); }
 function openLink(u) { haptic(); if (!u) return; tg ? tg.openLink(u) : window.open(u); }
@@ -1616,26 +1760,65 @@ function pickRow(p) {
 
 // ---------- Send
 let S = {};
-function sendReset() { S = {step: "asset"}; }
+function sendReset() { S = {step: "asset"}; stopRc(); }
+const SSTEPS = ["Asset", "Recipient", "Amount", "Confirm"];
+function stepper(n) { return `<div class="sstp" aria-label="Step ${n + 1} of 4">${SSTEPS.map((t, i) => `<div class="${i < n ? "dn" : i === n ? "on" : ""}"><i></i><span>${t}</span></div>`).join("")}</div>`; }
+function short(a, h, t) { h = h || 6; t = t || 6; a = String(a || ""); return a.length > h + t + 1 ? a.slice(0, h) + "…" + a.slice(-t) : a; }
+function fullTime(iso) { const d = new Date(iso); return iso && isFinite(d) ? d.toLocaleString("en-IN", {...IST, day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true}) + " IST" : ""; }
+function netChip(sym, name) { return `<span class="netv"><img src="/logo/${esc(sym)}.png" onerror="this.remove()" alt="">${esc(name)}</span>`; }
+function assetCard(a) {
+  return `<div class="ascard">${logo(a.symbol, a.native ? null : a.network_symbol)}<div class="grow"><div class="name">${esc(a.symbol)} <span class="tag">${esc(a.network_name)}</span></div>
+    <div class="sub">Balance ${fmtAmt(a.balance)} ${esc(a.symbol)}</div></div><div class="right"><div class="amt">${money(a.value)}</div><div class="val">${a.usd_price && Number(a.usd_price) ? "1 " + esc(a.symbol) + " ≈ $" + Number(a.usd_price).toLocaleString("en-US", {maximumFractionDigits: 6}) : ""}</div></div></div>`;
+}
+function rcpCard(addr, name) {
+  const n = name || "", ch = (n || "?").slice(0, 1);
+  return `<div class="rcp"><div class="av" style="background:${n ? avColor(n) : "var(--card3)"}">${n ? esc(ch) : ic("user")}</div>
+    <div class="grow"><b>${n ? esc(n) : "Recipient"}</b><div class="mono">${esc(short(addr, 8, 8))}</div></div>
+    <button class="cpy" aria-label="Copy address" onclick="copyText(${esc(JSON.stringify(addr))}, 'Address copied')">${ic("copy")}</button></div>`;
+}
+function avColor(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 55% 45%)`; }
+let _sendItems = [];
+function sendRow(it) {
+  return `${logo(it.symbol, it.native ? null : it.network_symbol)}
+    <div class="grow"><div class="name">${esc(it.symbol)} <span class="tag">${esc(it.network_name)}</span></div><div class="sub">${fmtAmt(it.balance)} ${esc(it.symbol)} available</div></div>
+    <div class="right"><div class="amt">${money(it.value)}</div><div class="val">${it.memo ? "Memo supported" : esc(it.network_name)}</div></div>`;
+}
+function sendFilter(q) {
+  q = q.trim().toLowerCase();
+  const items = _sendItems.filter(it => !q || (it.symbol + " " + it.network_name).toLowerCase().includes(q));
+  const el = document.getElementById("slist");
+  if (el) el.innerHTML = listPick(items, sendRow, it => { S = {step: "address", asset: it}; send(); }, q ? "No asset matches “" + esc(q) + "”." : "No funds to send yet. Tap Receive to deposit.");
+}
+
 async function send() {
   if (!S.step) sendReset();
   const st = S.step;
+
   if (st === "asset") {
-    view.innerHTML = page("Send", null, skeleton(4));
+    view.innerHTML = page("Send", null, stepper(0) + skeleton(4));
     try {
-      const d = await api("/api/send/assets", true); if (tab !== "send" || S.step !== "asset") return;
-      view.innerHTML = page("Send · choose asset", null, listPick(d.items, it => `${logo(it.symbol, it.native ? null : it.network_symbol)}
-        <div class="grow"><div class="name">${esc(it.symbol)} <span class="tag">${esc(it.network_name)}</span></div><div class="sub">${esc(it.balance)} available</div></div>
-        <div class="right"><div class="val">${money(it.value)}</div></div>`, it => { S = {step: "address", asset: it}; send(); }, "No funds to send yet. Tap Receive to deposit."));
+      const d = await api("/api/send/assets", true);
+      if (tab !== "send" || S.step !== "asset") return;
+      _sendItems = d.items;
+      const tot = d.items.reduce((s, it) => s + Number(it.value || 0), 0);
+      view.innerHTML = page("Send", null, `${stepper(0)}
+        ${d.items.length ? `<div class="shead"><div><small>Available to send</small><b>${money(tot)}</b></div><span>${d.items.length} asset${d.items.length === 1 ? "" : "s"}</span></div>` : ""}
+        ${d.items.length > 5 ? `<input class="search" placeholder="Search asset or network" oninput="sendFilter(this.value)" aria-label="Search assets">` : ""}
+        <div id="slist"></div>`);
+      sendFilter("");
+      if (!d.items.length) document.getElementById("slist").insertAdjacentHTML("beforeend", `<button class="btn full" onclick="go('deposit')">${ic("receive")} Receive crypto</button>`);
     } catch (e) { fail(e); }
     return;
   }
+
   const a = S.asset;
+
   if (st === "address") {
-    view.innerHTML = page(`Send ${a.symbol}`, () => { sendReset(); send(); }, `
+    view.innerHTML = page(`Send ${a.symbol}`, () => { sendReset(); send(); }, `${stepper(1)}${assetCard(a)}
+      <div class="label">Recipient address</div>
       ${addrBox({id: "saddr", label: "Recipient", net: a.network, netName: a.network_name, netSym: a.network_symbol, value: S.address || "",
         oninput: (v, st) => { const b = document.getElementById("sgo1"); if (b) b.disabled = !v || st === "bad"; document.getElementById("serr").textContent = ""; }})}
-      ${a.memo ? `<div class="hint" style="text-align:left;margin:4px 4px 0">Sending to an exchange? You'll add the memo / comment on the next step.</div>` : ""}
+      ${a.memo ? `<div class="note">${ic("info")}<span>Sending to an exchange? Add the memo / comment on the next step, or the exchange may not credit you.</span></div>` : ""}
       <div class="err" id="serr"></div><button class="btn full" id="sgo1" onclick="sendAddr()" disabled>Continue</button>
       <div id="sbook"></div>`);
     addrIn("saddr");
@@ -1651,52 +1834,153 @@ async function send() {
     }
     return;
   }
+
   if (st === "amount") {
     const usdOk = Number(a.usd_price) > 0;
-    view.innerHTML = page(`Send ${a.symbol}`, () => { S.step = "address"; send(); }, `
-      <div class="card"><div class="label" style="margin-top:0">Amount ${S.usd ? "in USD" : "in " + esc(a.symbol)}</div>
-        <input class="big-amt" id="samt" inputmode="decimal" placeholder="0" value="${esc(S.amountInput || "")}" oninput="sendHint()">
-        <div class="hint" id="shint">${esc(a.balance)} ${esc(a.symbol)} available</div>
-        <div class="row2" style="justify-content:center;margin-top:12px">
-          <button class="pill" id="smax" onclick="sendMax()">Max</button>
-          ${usdOk ? `<button class="pill ${S.usd ? "on" : ""}" onclick="S.usd=!S.usd;S.amountInput='';send()">${S.usd ? "Enter in " + esc(a.symbol) : "Enter in USD"}</button>` : ""}</div></div>
-      ${a.memo ? `<div class="label">Memo / comment (exchanges need it)</div><input class="field" id="smemo" placeholder="Optional" value="${esc(S.memo || "")}">` : ""}
-      <div class="label">To</div><div class="kvbox"><div class="kv"><span>Address</span><span>${esc(S.address)}</span></div></div>
-      <div class="err" id="serr"></div><button class="btn full" onclick="sendReview()">Review</button>`);
+    const known = (window._aitems || []).find(p => p.address === S.address);
+    view.innerHTML = page(`Send ${a.symbol}`, () => { S.step = "address"; send(); }, `${stepper(2)}${assetCard(a)}
+      <div class="amtbox"><div class="ah"><span>Amount</span>${usdOk ? `<button class="lnk" onclick="sendUnit()">${ic("flip")} ${S.usd ? esc(a.symbol) : "USD"}</button>` : ""}</div>
+        <div class="amtin">${S.usd ? '<span class="cur">$</span>' : ""}<input id="samt" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(S.amountInput || "")}" oninput="sendHint()" aria-label="Amount">
+          <span class="unit">${S.usd ? "USD" : esc(a.symbol)}</span><button class="maxb" id="smax" onclick="sendMax()">Max</button></div>
+        <div class="af"><span id="shint"></span><span>Available <b>${fmtAmt(a.balance)} ${esc(a.symbol)}</b></span></div>
+        <div class="pcts">${[25, 50, 75].map(p => `<button onclick="sendPct(${p})">${p}%</button>`).join("")}<button onclick="sendMax()">100%</button></div></div>
+      ${a.memo ? `<div class="label">Memo / comment <span style="color:var(--dim)">· optional, exchanges need it</span></div><input class="field" id="smemo" placeholder="e.g. 104839201" value="${esc(S.memo || "")}">` : ""}
+      <div class="label">To</div>${rcpCard(S.address, known && known.label)}
+      <div class="err" id="serr"></div><button class="btn full" id="srev" onclick="sendReview()">Continue</button>`);
     sendHint();
     return;
   }
+
   if (st === "review") {
     const r = S.review;
     const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><span>${v}</span></div>` : "";
-    view.innerHTML = page("Review", () => { S.step = "amount"; send(); }, `
-      <div class="done" style="padding:8px 0 14px">${logo(r.symbol, a.native ? null : a.network_symbol)}<h2 style="font-size:30px;margin-top:10px">${esc(r.amount)} ${esc(r.symbol)}</h2>
+    const usd = v => v ? ` <small class="fiat">≈ $${esc(v)}</small>` : "";
+    const fee = r.fee ? `${esc(r.fee)} ${esc(r.fee_symbol)}${usd(r.fee_usd)}` : `<span style="color:var(--muted)">Shown after sending</span>`;
+    const total = r.native ? (r.total ? `${esc(r.total)} ${esc(r.symbol)}` : `${esc(r.amount)} ${esc(r.symbol)} + fee`)
+      : `${esc(r.amount)} ${esc(r.symbol)}${r.fee ? ` + ${esc(r.fee)} ${esc(r.fee_symbol)}` : ""}`;
+    view.innerHTML = page("Confirm transaction", () => { S.step = "amount"; send(); }, `${stepper(3)}
+      <div class="rvh">${logo(r.symbol, r.native ? null : r.network_symbol)}<div class="rva">−${esc(r.amount)} <span>${esc(r.symbol)}</span></div>
         <div class="hint">${r.value_usd ? "≈ $" + esc(r.value_usd) : ""}</div></div>
-      <div class="kvbox">${kv("Network", esc(r.network_name))}${kv("To", `<code>${esc(r.address)}</code>`)}${kv("Memo", esc(r.memo))}
-        ${kv("Network fee", r.fee ? `≈ ${esc(r.fee)} ${esc(r.fee_symbol)}${r.fee_usd ? " ($" + esc(r.fee_usd) + ")" : ""}` : "")}
-        ${kv("You receive", esc(r.amount) + " " + esc(r.symbol))}${kv("Total cost", r.total ? "≈ " + esc(r.total) + " " + esc(r.symbol) : "")}</div>
-      <div class="warn" style="text-align:center">Check the address. Sent funds can't be recovered.</div>
-      <div class="err" id="serr"></div><button class="btn full" id="sgo" onclick="sendConfirm()">Confirm & Send</button>`);
+      <div class="kvbox">
+        ${kv("From", `<span class="kvs"><b>${r.from_name ? "@" + esc(r.from_name) : "Main wallet"}</b><small class="mono">${esc(short(r.from_address, 6, 6))}</small></span>`)}
+        ${kv("To", `<span class="kvs">${r.book_name ? `<b>${esc(r.book_name)}</b>` : ""}<small class="mono addrfull">${esc(r.address)}</small></span><button class="cpy" aria-label="Copy" onclick="copyText(S.review.address, 'Address copied')">${ic("copy")}</button>`)}
+        ${kv("Network", netChip(r.network_symbol, r.network_name))}
+        ${kv("Memo", r.memo ? `<code>${esc(r.memo)}</code>` : "")}</div>
+      <div class="section"><span>Fee details</span></div>
+      <div class="kvbox">${kv("Amount", `${esc(r.amount)} ${esc(r.symbol)}${usd(r.value_usd)}`)}${kv("Network fee", fee)}
+        ${kv("Max total", `<b>${total}</b>${usd(r.total_usd)}`)}${kv("Recipient gets", `${esc(r.amount)} ${esc(r.symbol)}`)}
+        ${kv("Estimated arrival", esc(r.eta))}${kv("Balance after", `${fmtAmt(r.balance_after)} ${esc(r.symbol)}`)}</div>
+      ${r.first_time ? `<div class="note warn">${ic("warn")}<span><b>First time sending to this address.</b> For large amounts, send a small test first.</span></div>` : ""}
+      <div class="note">${ic("shield")}<span>Transfers on ${esc(r.network_name)} can't be reversed. Make sure the address and network are right.</span></div>
+      <div class="err" id="serr"></div><button class="btn full" id="sgo" onclick="sendConfirm()">${ic("lock")} Confirm & Send</button>
+      <div class="hint">You'll confirm with your PIN${me && (me.bio || []).length ? " or biometrics" : ""}.</div>`);
     return;
   }
+
   if (st === "done") {
-    const r = S.result;
-    view.innerHTML = page("Sent", null, `<div class="done"><div class="ic">✓</div><h2>${esc(r.amount)} ${esc(r.symbol)}</h2>
-      <div class="hint">Sent on ${esc(r.network_name)} to ${esc(r.address.slice(0, 8))}…${esc(r.address.slice(-6))}</div></div>
-      <div class="btns" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <button class="btn ghost" onclick="sendReset();go('balances')">Done</button>
-        <button class="btn" ${r.url ? "" : "disabled"} onclick="openLink(S.result.url)">Explorer</button></div>`);
+    view.innerHTML = page("Transaction details", null, `<div id="rcbox">${receiptBody()}</div>`);
     try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+    rcStart();
   }
 }
+
+function txState(x) {
+  x = x || {};
+  const conf = x.confirmations || 0, req = x.required || 1;
+  if (x.state === "failed") return ["bad", "Failed"];
+  if (x.state === "confirmed") return conf >= req ? ["ok", "Completed"] : ["wait", "Confirming"];
+  return ["wait", "Pending"];
+}
+function timeline(net, iso, x) {
+  x = x || {};
+  const [k] = txState(x), conf = x.confirmations || 0, req = x.required || 1;
+  const steps = [["Submitted", fullTime(iso) || "Broadcast to the network", "dn"],
+    ["Confirming on " + net, x.state === "pending" || !x.state ? "Waiting for the first block" : `${Math.min(conf, req).toLocaleString()} / ${req} confirmations`, x.state && x.state !== "pending" ? "dn" : "on"],
+    [k === "bad" ? "Failed" : "Completed", k === "ok" ? (x.time || "Final on chain") : k === "bad" ? "The network rejected it" : "Usually " + (S.result && S.result.eta || "a few minutes"), k === "ok" ? "dn" : k === "bad" ? "bad" : ""]];
+  if (steps[1][2] === "dn" && k === "wait") steps[2][2] = "on";
+  return `<ol class="tl">${steps.map(([t, s, c]) => `<li class="${c}"><i>${c === "dn" ? ic("check") : c === "bad" ? ic("x") : ""}</i><div><b>${esc(t)}</b><small>${esc(s)}</small></div></li>`).join("")}</ol>`;
+}
+function receiptBody() {
+  const r = S.result, x = S.txs || {}, [k, lbl] = txState(x);
+  const kv = (a, b) => b ? `<div class="kv"><span>${a}</span><span>${b}</span></div>` : "";
+  const cp = (v, m) => `<button class="cpy" aria-label="Copy" onclick="copyText(${esc(JSON.stringify(v))}, '${m}')">${ic("copy")}</button>`;
+  const fee = x.fee ? `${esc(x.fee)} ${esc(x.fee_symbol || r.fee_symbol)}` : r.fee ? `≈ ${esc(r.fee)} ${esc(r.fee_symbol)}${r.fee_usd ? ` <small class="fiat">≈ $${esc(r.fee_usd)}</small>` : ""}` : "";
+  return `<div class="rch"><div class="rci ${k}">${k === "ok" ? ic("check") : k === "bad" ? ic("x") : '<i class="ring"></i>' + ic("send")}</div>
+      <div class="rva">−${esc(r.amount)} <span>${esc(r.symbol)}</span></div><div class="hint">${r.value_usd ? "≈ $" + esc(r.value_usd) : ""}</div>
+      <span class="st-pill ${k === "ok" ? "st-ok" : k === "bad" ? "st-bad" : "st-wait"}">${lbl}</span></div>
+    ${timeline(r.network_name, r.iso, x)}
+    <div class="kvbox">${kv("Date", esc(r.time || fullTime(r.iso)))}${kv("Status", `<span class="st-pill ${k === "ok" ? "st-ok" : k === "bad" ? "st-bad" : "st-wait"}">${lbl}</span>`)}
+      ${kv("From", `<span class="kvs"><b>${r.from_name ? "@" + esc(r.from_name) : "Main wallet"}</b><small class="mono">${esc(short(r.from_address))}</small></span>`)}
+      ${kv("To", `<span class="kvs">${r.book_name ? `<b>${esc(r.book_name)}</b>` : ""}<small class="mono">${esc(short(r.address, 8, 8))}</small></span>${cp(r.address, "Address copied")}`)}
+      ${kv("Network", netChip(r.network_symbol, r.network_name))}${kv("Memo", r.memo ? `<code>${esc(r.memo)}</code>` : "")}
+      ${kv(x.fee ? "Network fee" : "Network fee (est.)", fee)}
+      ${kv("Confirmations", x.state === "confirmed" ? `${(x.confirmations || 1).toLocaleString()}${x.required > 1 ? " / " + x.required : ""}` : "")}${kv("Block", x.block ? "#" + Number(x.block).toLocaleString() : "")}
+      ${kv("Transaction hash", r.tx_hash ? `<code>${esc(short(r.tx_hash, 8, 8))}</code>${cp(r.tx_hash, "Hash copied")}` : `<span style="color:var(--muted)">Available in the explorer shortly</span>`)}</div>
+    <div class="rcb">
+      <button class="btn" ${r.url ? "" : "disabled"} onclick="openLink(S.result.url)">${ic("ext")} View on explorer</button>
+      <button class="btn ghost" onclick="copyReceipt()">${ic("copy")} Copy details</button>
+      ${r.first_time && !r.book_name ? `<button class="btn ghost" onclick="saveRcAddr()">${ic("book")} Save address</button>` : ""}
+      <button class="btn ghost" onclick="sendReset();go('balances')">Done</button></div>`;
+}
+let RC = null;
+function stopRc() { if (RC) clearTimeout(RC); RC = null; }
+function rcStart() {
+  stopRc(); const r = S.result; if (!r || !r.tx_hash) return; let n = 0;
+  const live = () => tab === "send" && S.step === "done" && S.result === r;
+  const tick = async () => {
+    if (!live()) return;
+    try { S.txs = await api(`/api/tx/status?network=${encodeURIComponent(r.network)}&hash=${encodeURIComponent(r.tx_hash)}`, true); } catch (e) {}
+    if (!live()) return;
+    const el = document.getElementById("rcbox"); if (el) el.innerHTML = receiptBody();
+    const [k] = txState(S.txs);
+    if (k !== "wait") { delete cache["/api/history"]; try { tg && tg.HapticFeedback.notificationOccurred(k === "ok" ? "success" : "error"); } catch (e) {} return; }
+    if (++n < 90) RC = setTimeout(tick, n < 10 ? 3000 : 6000);
+  };
+  RC = setTimeout(tick, 1200);
+}
+function copyReceipt() {
+  const r = S.result, x = S.txs || {};
+  copyText([`Sent ${r.amount} ${r.symbol} on ${r.network_name}`, `To: ${r.address}`, r.memo ? `Memo: ${r.memo}` : "", `Status: ${txState(x)[1]}`,
+    `Date: ${r.time || fullTime(r.iso)}`, r.tx_hash ? `Tx: ${r.tx_hash}` : "", r.url || ""].filter(Boolean).join("\n"), "Details copied");
+}
+function saveRcAddr() {
+  haptic();
+  document.getElementById("sheet").innerHTML = `<div class="grab"></div><h2 style="font-size:20px">Save address</h2>
+    <div class="st mono">${esc(short(S.result.address, 10, 10))}</div>
+    <div class="label">Name</div><input class="field" id="rclabel" maxlength="24" placeholder="e.g. Binance, Mom">
+    <div class="err" id="rcerr"></div><div class="btns"><button class="btn ghost" onclick="closeSheet()">Cancel</button><button class="btn" onclick="saveRcAddrGo()">Save</button></div>`;
+  document.getElementById("shade").classList.add("on"); document.getElementById("sheet").classList.add("on");
+  setTimeout(() => document.getElementById("rclabel").focus(), 250);
+}
+async function saveRcAddrGo() {
+  const label = document.getElementById("rclabel").value.trim();
+  if (!label) { document.getElementById("rcerr").textContent = "Give it a name."; return; }
+  try { await post("/api/addressbook", {label, address: S.result.address}); S.result.book_name = label; closeSheet(); toast("Saved to address book"); const el = document.getElementById("rcbox"); if (el) el.innerHTML = receiptBody(); }
+  catch (e) { document.getElementById("rcerr").textContent = e.message; }
+}
+
 function sendHint() {
   const el = document.getElementById("samt"); if (!el) return;
   const v = el.value.trim(), a = S.asset, p = Number(a.usd_price);
   const h = document.getElementById("shint");
-  if (v.toLowerCase() === "max") h.textContent = "Everything available, minus the network fee";
+  if (v.toLowerCase() === "max") h.textContent = "All available, minus the fee";
   else if (S.usd && p && Number(v)) h.textContent = "≈ " + (Number(v) / p).toPrecision(6).replace(/\.?0+$/, "") + " " + a.symbol;
-  else if (!S.usd && p && Number(v)) h.textContent = "≈ $" + (Number(v) * p).toFixed(2);
-  else h.textContent = a.balance + " " + a.symbol + " available";
+  else if (!S.usd && p && Number(v)) h.textContent = "≈ $" + (Number(v) * p).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  else h.textContent = p ? (S.usd ? "≈ 0 " + a.symbol : "≈ $0.00") : "";
+  const over = Number(v) && (S.usd ? Number(v) / p : Number(v)) > Number(a.balance);
+  el.closest(".amtbox").classList.toggle("over", !!over);
+  document.getElementById("serr").textContent = over ? "More than your balance." : "";
+}
+function sendUnit() {
+  haptic(); const el = document.getElementById("samt"), v = Number(el && el.value), p = Number(S.asset.usd_price);
+  const memo = document.getElementById("smemo"); if (memo) S.memo = memo.value.trim();
+  S.amountInput = v && p ? (S.usd ? (v / p).toFixed(8).replace(/\.?0+$/, "") : (v * p).toFixed(2)) : "";
+  S.usd = !S.usd; send();
+}
+function sendPct(p) {
+  haptic(); const a = S.asset, memo = document.getElementById("smemo"); if (memo) S.memo = memo.value.trim();
+  const v = Number(a.balance) * p / 100;
+  S.amountInput = S.usd ? (v * Number(a.usd_price)).toFixed(2) : v.toFixed(8).replace(/\.?0+$/, ""); send();
 }
 async function sendMax() {
   const memo = document.getElementById("smemo"); S.memo = memo ? memo.value.trim() : "";
@@ -1730,10 +2014,11 @@ async function sendConfirm() {
   if (!(await requirePin())) return;
   const btn = document.getElementById("sgo");
   try {
-    const r = await withAuth("Confirm send", auth => { btn.disabled = true; btn.textContent = "Sending…"; return post("/api/send/confirm", {...sendBody(), amount: S.review.amount, ...auth}); });
-    if (!r) { btn.disabled = false; btn.textContent = "Confirm & Send"; return; }
-    S.result = r; S.step = "done"; dropBal(); delete cache["/api/history"]; send();
-  } catch (e) { btn.disabled = false; btn.textContent = "Confirm & Send"; document.getElementById("serr").textContent = e.message; }
+    const lbl = btn.innerHTML;
+    const r = await withAuth("Confirm send", auth => { btn.disabled = true; btn.innerHTML = '<i class="spin"></i> Broadcasting…'; return post("/api/send/confirm", {...sendBody(), amount: S.review.amount, ...auth}); });
+    if (!r) { btn.disabled = false; btn.innerHTML = lbl; return; }
+    S.result = {...S.review, ...r}; S.txs = null; S.step = "done"; dropBal(); delete cache["/api/history"]; send();
+  } catch (e) { btn.disabled = false; btn.innerHTML = ic("lock") + " Confirm & Send"; document.getElementById("serr").textContent = e.message; }
 }
 
 // ---------- Swap
@@ -2169,6 +2454,8 @@ function go(t) {
   if (t === "deposit" && tab !== "deposit") { depTok = depNet = null; depQuery = ""; if (depPreset) { [depTok, depNet] = depPreset; depPreset = null; } }
   scrollTo(0, 0);
   if (t === "send" && tab !== "send" && S.step === "done") sendReset();
+  if (t !== "balances") document.body.classList.remove("wide");
+  if (t !== "send") stopRc();
   tab = t; haptic(); closeSheet(); setBack(null); if (t !== "more") ONB = false; assetView = false;
   if (t !== "deposit") setPath(ROUTES[t]);
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));

@@ -4984,8 +4984,18 @@ class TransactionChecker:
                 break
 
         status = None
+        fee = None
+        confirmations = 0
         if receipt is not None:
             status = "Success" if receipt.get("status", 1) == 1 else "Failed"
+            gas_price = receipt.get("effectiveGasPrice") or tx.get("gasPrice") or 0
+            fee = str(Decimal(int(receipt.get("gasUsed") or 0) * int(gas_price)) / Decimal(10 ** 18))
+            if block_number is not None:
+                try:
+                    latest = await asyncio.to_thread(lambda: w3.eth.block_number)
+                    confirmations = max(int(latest) - int(block_number) + 1, 1)
+                except Exception:
+                    confirmations = 1
 
         return {
             "network": network,
@@ -4996,6 +5006,10 @@ class TransactionChecker:
             "asset": asset,
             "timestamp": timestamp,
             "status": status,
+            "fee": fee,
+            "fee_symbol": symbol,
+            "block": int(block_number) if block_number is not None else None,
+            "confirmations": confirmations,
             "explorer_url": tx_explorer_url(network, tx_hash),
         }
 
@@ -5068,6 +5082,8 @@ class TransactionChecker:
                 else contract_ret
                 or ("Success" if (info and info.get("receipt")) else None)
             ),
+            "fee": str(Decimal(int((info or {}).get("fee") or 0)) / Decimal(10 ** 6)) if info else None,
+            "fee_symbol": "TRX", "block": (info or {}).get("blockNumber"),
             "explorer_url": tx_explorer_url("TRON", tx_hash),
         }
 
@@ -5151,6 +5167,8 @@ class TransactionChecker:
             "asset": asset,
             "timestamp": timestamp,
             "status": "Failed" if result.get("meta", {}).get("err") else "Success",
+            "fee": str(Decimal(int(result.get("meta", {}).get("fee") or 0)) / Decimal(10 ** 9)),
+            "fee_symbol": "SOL", "block": result.get("slot"),
             "explorer_url": tx_explorer_url("SOLANA", tx_hash),
         }
 
@@ -5199,6 +5217,8 @@ class TransactionChecker:
             "asset": "LTC",
             "timestamp": timestamp,
             "status": "Success" if status.get("confirmed") else "Pending",
+            "fee": str(Decimal(int(tx_data["fee"])) / Decimal(10 ** 8)) if tx_data.get("fee") is not None else None,
+            "fee_symbol": "LTC", "block": status.get("block_height"),
             "explorer_url": tx_explorer_url("LTC", tx_hash),
         }
 
@@ -5242,6 +5262,8 @@ class TransactionChecker:
             "asset": "BTC",
             "timestamp": timestamp,
             "status": "Success" if status.get("confirmed") else "Pending",
+            "fee": str(Decimal(int(tx_data["fee"])) / Decimal(10 ** 8)) if tx_data.get("fee") is not None else None,
+            "fee_symbol": "BTC", "block": status.get("block_height"),
             "explorer_url": tx_explorer_url("BTC", tx_hash),
         }
 
@@ -9938,7 +9960,7 @@ REPLACE_ALL_NOTE = (
     "All your wallets come from one recovery phrase, so a new wallet means a new phrase "
     "and new addresses on every network. Move your funds off the old addresses first."
 )
-PHRASE_SENT_NOTE = "\n\n\U0001F510 _Your recovery phrase is ready: pinned in this chat, or in the Vex app (More \u2192 Backup) if you set a PIN._"
+PHRASE_SENT_NOTE = "\n\n\U0001F510 _Your recovery phrase is in the Vex app (Settings \u2192 Backup), protected by your PIN. It is never sent in chat._"
 PHRASE_TITLES = {
     "new": "Your Recovery Phrase",
     "migrate": "Your Wallet Was Upgraded",
@@ -9958,38 +9980,8 @@ PHRASE_INTRO = {
 
 
 async def send_phrase_message(bot, user_id: int, phrase: str, reason: str = "show"):
-    """DM the user their recovery phrase and pin it (or, once they have an app PIN, only
-    point them to the app). Returns the message or None."""
-    if db.get_pin(user_id):
-        return await send_phrase_app_notice(bot, user_id, reason)
-    body = html.escape(phrase)
-    text = (
-        f"\U0001F510 <b>{PHRASE_TITLES[reason]}</b>\n\n{PHRASE_INTRO[reason]}\n\n{{phrase}}\n\n"
-        "To get the same wallets on another Telegram account, send <code>/import</code> there "
-        "and then this phrase.\n\n"
-        "\u26a0\ufe0f <b>Never share it.</b> Anyone with these words controls your funds. "
-        "Vex will never ask you for them."
-    )
-    keyboard = InlineKeyboardMarkup([
-        [ikb("Copy Phrase", ui_name="copy", copy_text=CopyTextButton(phrase), style="success")],
-        [ikb("Wallets", callback_data="menu_wallets", ui_name="wallet")],
-    ])
-    msg = None
-    for wrap, markup in ((f"<tg-spoiler><code>{body}</code></tg-spoiler>", keyboard),
-                         (f"<code>{body}</code>", keyboard), (f"<code>{body}</code>", None)):
-        try:
-            msg = await bot.send_message(user_id, text.format(phrase=wrap), parse_mode="HTML",
-                                         reply_markup=markup)
-            break
-        except Exception as e:
-            logger.warning(f"Phrase message to {user_id} failed: {e}")
-    if msg:
-        try:
-            await bot.pin_chat_message(chat_id=user_id, message_id=msg.message_id, disable_notification=True)
-        except Exception as e:
-            logger.warning(f"Could not pin phrase message for {user_id}: {e}")
-        db.add_phrase_message(user_id, msg.message_id)
-    return msg
+    """The phrase is never sent in chat: point the user to the app, where it's shown behind a PIN."""
+    return await send_phrase_app_notice(bot, user_id, reason)
 
 
 _WALLET_INIT_LOCKS = {}
@@ -14982,13 +14974,19 @@ def _mini_history(user_id: int, limit: int = 60) -> dict:
     try:
         cur = conn.cursor()
         cur.execute(
-            "SELECT asset, tx_type, amount, network, tx_hash, status, created_at FROM ledger "
-            "WHERE user_id = ? AND tx_type != 'sync' ORDER BY id DESC LIMIT ?", (user_id, limit)
+            "SELECT l.asset, l.tx_type, l.amount, l.network, l.tx_hash, l.status, l.created_at, "
+            "(SELECT t.destination FROM transactions t WHERE t.user_id = l.user_id AND t.tx_hash = l.tx_hash "
+            "AND l.tx_hash IS NOT NULL AND l.tx_hash != '' LIMIT 1) FROM ledger l "
+            "WHERE l.user_id = ? AND l.tx_type != 'sync' ORDER BY l.id DESC LIMIT ?", (user_id, limit)
         )
-        for asset, kind, amount, net, tx_hash, status, ts in cur.fetchall():
+        own = {w["network"]: w["address"] for w in db.get_all_wallets(user_id) or []}
+        for asset, kind, amount, net, tx_hash, status, ts, dest in cur.fetchall():
             url = tx_explorer_url(net, tx_hash) if net in NETWORKS and tx_hash else ""
+            mine = own.get(net, "")
             items.append({"kind": kind or "", "asset": _mini_asset(asset), "amount": str(amount),
                           **_mini_net(net), "url": url, "status": status or "completed",
+                          "hash": tx_hash or "", "to": dest or (mine if kind in ("deposit", "recover") else ""),
+                          "from": mine if kind == "withdraw" else "",
                           "time": _utc_to_ist(ts), "ts": str(ts or ""), "iso": _utc_iso(ts)})
         try:
             cur.execute(
@@ -15284,15 +15282,16 @@ async def store_pin(user_id: int, pin: str):
     db.set_pin(user_id, await asyncio.to_thread(_pin_hash, pin, salt), salt.hex())
 
 
-def app_button_markup(label: str = "Open Vex App"):
+def app_button_markup(label: str = "Open Vex App", path: str = ""):
     if MINI_APP_URL.startswith("https://"):
-        return InlineKeyboardMarkup([[InlineKeyboardButton(label, web_app=WebAppInfo(url=MINI_APP_URL))]])
+        url = MINI_APP_URL.rstrip("/") + path if path else MINI_APP_URL
+        return InlineKeyboardMarkup([[InlineKeyboardButton(label, web_app=WebAppInfo(url=url))]])
     return None
 
 
 PHRASE_MOVED_NOTE = (
     "\U0001F510 <b>Recovery phrase moved</b>\n\n"
-    "Your phrase is now kept in the Vex app behind your PIN. Open the app, then More \u2192 Backup."
+    "Your phrase is now kept in the Vex app behind your PIN. Open the app, then Settings \u2192 Backup."
 )
 
 
@@ -15308,9 +15307,10 @@ async def send_phrase_app_notice(bot, user_id: int, reason: str = "show"):
         return await bot.send_message(
             user_id,
             f"\U0001F510 <b>{PHRASE_TITLES.get(reason, 'Your Recovery Phrase')}</b>\n\n{lead}"
-            "For your safety the phrase is never sent in chat. Open the Vex app \u2192 More \u2192 Backup "
-            "and enter your PIN to see it.",
-            parse_mode="HTML", reply_markup=app_button_markup()
+            "For your safety the phrase is never sent in chat. Open the Vex app \u2192 Settings \u2192 Backup "
+            + ("and enter your PIN to see it." if db.get_pin(user_id) else
+               "and set a 6-digit PIN to see it. Write the 12 words down on paper and keep them offline."),
+            parse_mode="HTML", reply_markup=app_button_markup("View in Vex App", "/settings/backup")
         )
     except Exception as e:
         logger.warning(f"Phrase notice to {user_id} failed: {e}")
@@ -15347,6 +15347,34 @@ async def retire_phrase_messages(bot, user_id: int):
         if not pinned or not phrase or phrase not in _norm_phrase(pinned.text or pinned.caption or ""):
             break
         await scrub(pinned.message_id)
+
+
+async def retire_all_phrase_messages(bot):
+    """Remove recovery phrases the bot sent or pinned in chat before phrases moved into the app."""
+    conn = sqlite3.connect(db.db_path)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS phrase_scrubbed (user_id INTEGER PRIMARY KEY)")
+        done = {r[0] for r in conn.execute("SELECT user_id FROM phrase_scrubbed")}
+        listed = {r[0] for r in conn.execute("SELECT DISTINCT user_id FROM phrase_messages")}
+    finally:
+        conn.close()
+    users = listed | (db.phrase_user_ids() - done)
+    for user_id in users:
+        if user_id <= 0:
+            continue
+        try:
+            await retire_phrase_messages(bot, user_id)
+        except Exception as e:
+            logger.info(f"Phrase cleanup for {user_id} failed: {e}")
+        conn = sqlite3.connect(db.db_path)
+        try:
+            conn.execute("INSERT OR IGNORE INTO phrase_scrubbed (user_id) VALUES (?)", (user_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        await asyncio.sleep(0.2)
+    if users:
+        logger.info(f"Phrase cleanup checked {len(users)} chats")
 
 
 async def _holds_funds(user_id: int):
@@ -15570,6 +15598,57 @@ def _token_symbol(token, network) -> str:
     return TOKENS[token]["symbol"] if token in TOKENS else NETWORKS[network]["symbol"]
 
 
+SEND_ETA = {
+    "ETH": "≈ 1 min", "BSC": "≈ 10 sec", "OPBNB": "≈ 5 sec", "POLYGON": "≈ 10 sec", "SOLANA": "≈ 5 sec",
+    "TRON": "≈ 1 min", "TON": "≈ 15 sec", "LTC": "≈ 5–15 min", "BTC": "≈ 10–60 min", "evm": "≈ 1 min",
+}
+TX_FINAL_CONFIRMATIONS = {"ETH": 12, "BSC": 15, "OPBNB": 15, "POLYGON": 64}
+
+
+async def app_tx_status(user_id: int, query: dict) -> dict:
+    """Live on-chain status of one of the user's own transactions (sends, deposits) for the receipt screens."""
+    network = str(query.get("network") or "").upper()
+    tx_hash = str(query.get("hash") or "").strip()
+    if network not in NETWORKS or not tx_hash or len(tx_hash) > 200:
+        return {"error": "Unknown transaction."}
+    conn = sqlite3.connect(db.db_path)
+    try:
+        own = conn.execute("SELECT 1 FROM ledger WHERE user_id = ? AND tx_hash = ? UNION "
+                           "SELECT 1 FROM transactions WHERE user_id = ? AND tx_hash = ? LIMIT 1",
+                           (user_id, tx_hash, user_id, tx_hash)).fetchone()
+    finally:
+        conn.close()
+    if not own:
+        return {"error": "Unknown transaction."}
+    key = (network, tx_hash)
+    hit = _TX_STATUS_CACHE.get(key)
+    if hit and time.time() - hit[0] < (300 if hit[1].get("state") in ("confirmed", "failed") else 4):
+        return hit[1]
+    try:
+        tx = await asyncio.wait_for(TransactionChecker.get_transaction(network, tx_hash), 12)
+    except Exception as e:
+        tx = {"error": str(e)}
+    if tx.get("error"):
+        out = {"state": "pending", "confirmations": 0, "required": TX_FINAL_CONFIRMATIONS.get(network, 1)}
+    else:
+        st = str(tx.get("status") or "").lower()
+        state = ("pending" if not st or st in ("pending", "unconfirmed")
+                 else "confirmed" if "success" in st or st in ("confirmed", "completed", "finalized", "ok")
+                 else "failed")
+        conf = int(tx.get("confirmations") or (1 if state == "confirmed" else 0))
+        out = {"state": state,
+               "confirmations": conf, "required": TX_FINAL_CONFIRMATIONS.get(network, 1),
+               "block": tx.get("block"), "from": tx.get("from") or "", "to": tx.get("to") or "",
+               "fee": _fmt_amount(tx["fee"]) if tx.get("fee") not in (None, "") else None,
+               "fee_symbol": _mini_asset(tx.get("fee_symbol") or NETWORKS[network]["symbol"]),
+               "time": format_ist(tx.get("timestamp")) if tx.get("timestamp") else ""}
+    _TX_STATUS_CACHE[key] = (time.time(), out)
+    return out
+
+
+_TX_STATUS_CACHE: dict = {}
+
+
 async def app_send_review(user_id: int, body: dict) -> dict:
     network = str(body.get("network") or "").upper()
     token = body.get("token") or None
@@ -15592,6 +15671,8 @@ async def app_send_review(user_id: int, body: dict) -> dict:
         live_usd_price(info["symbol"]),
         live_usd_price(symbol),
     )
+    price = Decimal(str(price)) if price else None
+    native_price = Decimal(str(native_price)) if native_price else None
     spendable = (max_native or Decimal("0")) if is_native else balance
     raw = str(body.get("amount") or "").strip().lower()
     if raw in ("max", "all"):
@@ -15612,8 +15693,20 @@ async def app_send_review(user_id: int, body: dict) -> dict:
         memo = None
     elif memo and len(memo.encode("utf-8")) > TON_MEMO_MAX_BYTES:
         return {"error": "Memo is too long."}
+    wallet = db.get_wallet(user_id, network)
+    book = next((e["label"] for e in db.list_addresses(user_id)
+                 if e["address"].lower() == address.lower() and _book_matches(e["network"], network)), "")
+    known = book or address.lower() in {a.lower() for a in db.recent_withdraw_addresses(user_id, network, 50)}
+    native_total = amount + fee if fee is not None and is_native else None
     return {
         "network": network, "network_name": info["name"], "token": token,
+        "network_symbol": _mini_asset(info["symbol"]), "native": is_native,
+        "from_address": wallet["address"] if wallet else "", "from_name": db.get_username(user_id) or "",
+        "book_name": book, "first_time": not known, "eta": SEND_ETA.get(network, SEND_ETA.get(info["type"], "")),
+        "price_usd": f"{price}" if price else None,
+        "total_usd": (f"{amount * price + fee * native_price:.2f}" if price and fee is not None and native_price
+                      else (f"{amount * price:.2f}" if price else None)),
+        "balance_after": _fmt_amount(max(balance - (native_total or amount), Decimal(0))),
         "symbol": _mini_asset(symbol), "amount": _fmt_amount(amount), "address": address,
         "memo": memo or "", "memo_supported": info["type"] == "ton",
         "value_usd": f"{amount * price:.2f}" if price else None,
@@ -15661,7 +15754,8 @@ async def app_send_confirm(user_id: int, body: dict) -> dict:
             task = asyncio.create_task(_watch_app_send(msg, review, tx, markup))
             _APP_WATCHERS.add(task)
             task.add_done_callback(_APP_WATCHERS.discard)
-        return {**review, "tx_hash": tx, "url": url, "status": "submitted"}
+        return {**review, "tx_hash": tx, "url": url, "status": "submitted",
+                "time": format_ist(int(time.time())), "iso": datetime.now(timezone.utc).isoformat()}
 
 
 def _app_pair(raw, pairs: dict):
@@ -16504,6 +16598,7 @@ for _name, _fn in {
     "username": app_username, "bio_challenge": app_bio_challenge, "bio_enable": app_bio_enable,
     "bio_disable": app_bio_disable, "gifts": app_gifts, "gift_transfer": app_gift_transfer,
     "gift_convert": app_gift_convert, "gift_dir": gift_dir, "nfts": app_nfts, "nft_send": app_nft_send,
+    "tx_status": app_tx_status,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 
@@ -16654,6 +16749,7 @@ async def start_transaction_monitor(application):
     logger.info("Transaction monitor background task created")
     BACKGROUND_TASKS.add(asyncio.create_task(background_sync_balances()))
     logger.info("Background balance sync task created")
+    BACKGROUND_TASKS.add(asyncio.create_task(retire_all_phrase_messages(application.bot)))
     await start_mini_app(application)
 
 
