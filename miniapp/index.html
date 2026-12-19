@@ -372,6 +372,8 @@ text-align:center;font:800 26px "JetBrains Mono",ui-monospace,monospace;outline:
 .lfoot{margin-top:54px;text-align:center;background:linear-gradient(135deg,rgba(110,116,255,.16),rgba(139,92,246,.1));border:1px solid var(--line2);border-radius:24px;padding:32px 20px}
 .lfoot h2{font-size:26px;letter-spacing:-.5px}.lfoot p{color:var(--muted);margin:8px 0 18px}
 .lcopy{color:var(--dim);font-size:12px;text-align:center;margin-top:26px}
+.llinks{display:flex;gap:18px;justify-content:center;margin-top:10px}.llinks a{color:var(--muted);text-decoration:none}.llinks a:hover{color:#fff}
+.legal{color:var(--dim);font-size:12px;text-align:center;margin:12px 0 0;line-height:1.5}.legal a{color:var(--muted);text-decoration:underline}
 .aback{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:13px;font-weight:600;text-decoration:none;margin-bottom:10px}
 .aback svg.i{width:16px;height:16px}
 @media(min-width:900px){.lhero{grid-template-columns:.9fr 1.1fr;padding:56px 0 20px}.lhero h1{font-size:58px}.fgrid{grid-template-columns:repeat(3,1fr)}.hsteps{grid-template-columns:repeat(3,1fr)}}
@@ -739,7 +741,7 @@ function renderAuth() {
       ${CFG && CFG.google ? GBTN(m) : ""}
       ${field("aemail", "email", "Email", "email")}${field("apass", "password", m === "signup" ? "Password (8+ characters)" : "Password", m === "signup" ? "new-password" : "current-password")}
       <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">${m === "login" ? "Log in" : "Create account"}</button>
-      ${m === "login" ? `<a href="#" class="alink" onclick="A.mode='forgot';renderAuth();return false">Forgot password?</a>` : ""}
+      ${m === "login" ? `<a href="#" class="alink" onclick="A.mode='forgot';renderAuth();return false">Forgot password?</a>` : `<p class="legal">By creating an account you agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>`}
       ${CFG && CFG.telegram_bot ? `<div class="or">or</div><div id="tgw" class="tgw"></div>` : ""}`;
   } else if (m === "verify" || m === "reset") {
     body = `<div class="mailic">${m === "verify" ? "✉️" : "🔑"}</div><h3>${m === "verify" ? "Check your inbox" : "Reset your password"}</h3>
@@ -2583,7 +2585,7 @@ function renderLanding() {
         <div class="hstep"><i>3</i><div><h3>Deposit & go</h3><p>Copy your address or QR, then send, receive and swap.</p></div></div></div></section>
     <section class="lfoot"><h2>Ready to try Vex?</h2><p>Create your wallet now. It's free.</p>
       <div class="lcta" style="justify-content:center"><button class="btn" onclick="showAuth('signup')">Sign up with email</button><button class="btn ghost" onclick="showAuth('login')">Log in</button></div></section>
-    <div class="lcopy">© ${new Date().getFullYear()} Vex Wallet · Vex never asks for your PIN or recovery phrase.</div></div>`;
+    <div class="lcopy">© ${new Date().getFullYear()} Vex Wallet · Vex never asks for your PIN or recovery phrase.<div class="llinks"><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a><a href="https://t.me/${esc((CFG && CFG.telegram_bot) || "UseVexBot")}" target="_blank" rel="noopener">Telegram</a></div></div></div>`;
 }
 
 // ---------- More: wallets, backup, security, address book, settings
@@ -2618,6 +2620,8 @@ async function moreOpen(section) {
       <div class="section"><span>About</span></div><div class="list">
         ${tg ? R("globe", "Vex on the web", esc(location.host), "", `openLink('${esc(location.origin)}')`) : R("tg", "Vex on Telegram", "@" + esc(bot), "", `openLink('https://t.me/${esc(bot)}')`)}
         ${S0("shield", "Security note", "Vex never asks for your PIN or recovery phrase", "")}
+        ${R("shield", "Privacy Policy", "What we collect and how we protect it", "", `openLink('${esc(location.origin)}/privacy')`)}
+        ${R("info", "Terms of Service", "The rules for using Vex", "", `openLink('${esc(location.origin)}/terms')`)}
         ${S0("info", "Version", "", '<span class="r">Vex Wallet 2.0</span>')}</div>`;
     return;
   }

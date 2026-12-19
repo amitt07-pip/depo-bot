@@ -113,10 +113,16 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     _FILES = {"/og.png": (_BRAND, "og.png"), "/favicon.png": (_BRAND, "icon.png"),
               "/apple-touch-icon.png": (_BRAND, "icon-180.png"), "/icon-512.png": (_BRAND, "icon-512.png"),
               "/brand/icon.png": (_BRAND, "icon.png"),
+              "/brand/logo.svg": (_BRAND, "logo-transparent.svg"),
               "/brand/email-hero.jpg": (_BRAND, "email-hero.jpg"), "/brand/email-bg.png": (_BRAND, "email-bg.png"),
               "/demo.mp4": (_BRAND, "demo.mp4"), "/lottie.js": (os.path.join(_HERE, "assets", "js"), "lottie_light.min.js"), "/demo.jpg": (_BRAND, "demo.jpg"),
               "/fonts/Inter.ttf": (os.path.join(_HERE, "assets", "fonts"), "Inter.ttf"),
               "/fonts/JetBrainsMono.ttf": (os.path.join(_HERE, "assets", "fonts"), "JetBrainsMono.ttf")}
+
+    async def legal_page(request):
+        import legal
+        page = legal.render(request.path.strip("/"), origin(request), os.getenv("SUPPORT_EMAIL", "").strip())
+        return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "public, max-age=3600"})
 
     async def static_file(request):
         folder, name = _FILES[request.path]
@@ -303,6 +309,8 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     for path in _FILES:
         app.router.add_get(path, static_file)
     app.router.add_get("/manifest.webmanifest", manifest)
+    app.router.add_get("/privacy", legal_page)
+    app.router.add_get("/terms", legal_page)
     app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|login|signup|setup)(/[^?#]*)?}", index)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
