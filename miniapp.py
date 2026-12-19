@@ -103,7 +103,8 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             page = f.read().replace("__ORIGIN__", origin(request))
         for name in ("demo.mp4", "demo.jpg"):
             page = page.replace(f'"/{name}"', f'"/{name}?v={_asset_ver(name)}"')
-        for url, name in (("og.png", "og.png"), ("favicon.png", "icon.png"),
+        for url, name in (("og.png", "og.png"), ("favicon.png", "icon.png"), ("favicon.ico", "favicon.ico"),
+                          ("favicon-32.png", "favicon-32.png"), ("favicon-192.png", "favicon-192.png"),
                           ("apple-touch-icon.png", "icon-180.png"), ("brand/icon.png", "icon.png")):
             v = _asset_ver(name)
             page = page.replace(f'/{url}"', f'/{url}?v={v}"').replace(f'/{url})', f'/{url}?v={v})')
@@ -114,6 +115,8 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
               "/apple-touch-icon.png": (_BRAND, "icon-180.png"), "/icon-512.png": (_BRAND, "icon-512.png"),
               "/brand/icon.png": (_BRAND, "icon.png"),
               "/brand/logo.svg": (_BRAND, "logo-transparent.svg"),
+              "/favicon.ico": (_BRAND, "favicon.ico"), "/favicon-32.png": (_BRAND, "favicon-32.png"),
+              "/favicon-192.png": (_BRAND, "favicon-192.png"),
               "/brand/email-hero.jpg": (_BRAND, "email-hero.jpg"), "/brand/email-bg.png": (_BRAND, "email-bg.png"),
               "/demo.mp4": (_BRAND, "demo.mp4"), "/lottie.js": (os.path.join(_HERE, "assets", "js"), "lottie_light.min.js"), "/demo.jpg": (_BRAND, "demo.jpg"),
               "/fonts/Inter.ttf": (os.path.join(_HERE, "assets", "fonts"), "Inter.ttf"),
@@ -133,7 +136,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             "name": "Vex Wallet", "short_name": "Vex", "start_url": "/", "display": "standalone",
             "background_color": "#0b0d12", "theme_color": "#0b0d12",
             "description": "Multi-chain crypto wallet for Telegram and the web.",
-            "icons": [{"src": f"/favicon.png?v={_asset_ver('icon.png')}", "sizes": "192x192", "type": "image/png"},
+            "icons": [{"src": f"/favicon-192.png?v={_asset_ver('favicon-192.png')}", "sizes": "192x192", "type": "image/png"},
                       {"src": f"/icon-512.png?v={_asset_ver('icon-512.png')}", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]},
             content_type="application/manifest+json", headers={"Cache-Control": "public, max-age=86400"})
 

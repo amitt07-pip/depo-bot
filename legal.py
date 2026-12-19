@@ -169,7 +169,7 @@ def render(page: str, origin: str, contact_email: str = "") -> str:
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} · Vex Wallet</title>
 <meta name="description" content="{e(desc)}"><meta name="theme-color" content="#0b0d12">
-<link rel="canonical" href="https://{host}/{page}"><link rel="icon" href="/favicon.png">
+<link rel="canonical" href="https://{host}/{page}"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <meta property="og:title" content="{e(title)} · Vex Wallet"><meta property="og:description" content="{e(desc)}">
 <meta property="og:image" content="https://{host}/og.png"><style>{CSS}</style></head><body>
 <header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.svg" alt=""><span class="wm">Vex<small>WALLET</small></span></a>
