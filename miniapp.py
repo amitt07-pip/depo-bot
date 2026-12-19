@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import time
 from urllib.parse import parse_qsl
 
@@ -218,7 +219,53 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
 
     async def auth_config(request):
         bot = getattr(api, "bot_username", None)
-        return respond({"telegram_bot": bot() if callable(bot) else "", "email": True})
+        return respond({"telegram_bot": bot() if callable(bot) else "", "email": True,
+                        "google": bool(auth.google_config())})
+
+    G_STATE = "vex_gstate"
+
+    def google_redirect(request):
+        return f"{(os.getenv('MINI_APP_URL') or origin(request)).rstrip('/')}/api/auth/google/callback"
+
+    async def google_start(request):
+        if not auth.google_config():
+            raise web.HTTPFound("/login")
+        state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        mode = "signup" if request.query.get("mode") == "signup" else "login"
+        resp = web.HTTPFound(auth.google_auth_url(google_redirect(request), state, nonce))
+        secure = request.secure or request.headers.get("X-Forwarded-Proto", "") == "https"
+        resp.set_cookie(G_STATE, f"{state}.{nonce}.{mode}", max_age=600, httponly=True, secure=secure,
+                        samesite="Lax", path="/api/auth/google")
+        raise resp
+
+    async def google_callback(request):
+        saved = request.cookies.get(G_STATE, "").split(".")
+        mode = saved[2] if len(saved) == 3 else "login"
+
+        def back(err=None, token=None):
+            resp = web.HTTPFound(f"/{mode}?err=google_{err}" if err else "/")
+            resp.del_cookie(G_STATE, path="/api/auth/google")
+            if token:
+                secure = request.secure or request.headers.get("X-Forwarded-Proto", "") == "https"
+                resp.set_cookie(SESSION_COOKIE, token, max_age=30 * 86400, httponly=True, secure=secure,
+                                samesite="Lax", path="/")
+            return resp
+
+        state, code = request.query.get("state", ""), request.query.get("code", "")
+        if not auth.google_config() or len(saved) != 3 or not code or not hmac.compare_digest(saved[0], state):
+            raise back("cancelled" if request.query.get("error") else "failed")
+        if not auth.limits.allow(f"google:{client_ip(request)}", 20, 900):
+            raise back("busy")
+        claims = await auth.google_exchange(code, google_redirect(request), saved[1])
+        if not claims:
+            raise back("failed")
+        data, token = await auth.google_login(claims)
+        if not token:
+            raise back("linked")
+        if not api.allowed(auth.session(token)["user_id"]):
+            auth.end_session(token)
+            raise back("denied")
+        raise back(token=token)
 
     async def auth_whoami(request):
         sess = web_session(request)
@@ -245,6 +292,8 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
         app.router.add_get("/api/auth/whoami", auth_whoami)
         app.router.add_post("/api/auth/link", auth_link)
         app.router.add_post("/api/auth/logout", auth_logout)
+        app.router.add_get("/api/auth/google/start", google_start)
+        app.router.add_get("/api/auth/google/callback", google_callback)
         for name, cookie in (("signup", False), ("verify", True), ("login", True), ("forgot", False),
                              ("reset", True), ("resend", False), ("telegram_login", True)):
             app.router.add_post(f"/api/auth/{name.replace('telegram_login', 'telegram')}", auth_post(name, cookie))
@@ -254,7 +303,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     for path in _FILES:
         app.router.add_get(path, static_file)
     app.router.add_get("/manifest.webmanifest", manifest)
-    app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|login|signup)(/[^?#]*)?}", index)
+    app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|login|signup|setup)(/[^?#]*)?}", index)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))

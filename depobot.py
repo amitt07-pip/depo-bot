@@ -3430,6 +3430,36 @@ class WalletDatabase:
             logger.error(f"Could not decrypt recovery phrase of user {user_id}: {e}")
             return None
 
+    def _pending_conn(self):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("CREATE TABLE IF NOT EXISTS pending_phrases (user_id INTEGER PRIMARY KEY, "
+                     "encrypted_phrase TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        return conn
+
+    def get_pending_phrase(self, user_id: int) -> Optional[str]:
+        conn = self._pending_conn()
+        row = conn.execute("SELECT encrypted_phrase FROM pending_phrases WHERE user_id = ?", (user_id,)).fetchone()
+        conn.commit()
+        conn.close()
+        try:
+            return CryptoUtils.decrypt_private_key(row[0]) if row else None
+        except Exception as e:
+            logger.error(f"Could not decrypt pending phrase of user {user_id}: {e}")
+            return None
+
+    def set_pending_phrase(self, user_id: int, phrase: str):
+        conn = self._pending_conn()
+        conn.execute("INSERT OR REPLACE INTO pending_phrases (user_id, encrypted_phrase) VALUES (?, ?)",
+                     (user_id, CryptoUtils.encrypt_private_key(phrase)))
+        conn.commit()
+        conn.close()
+
+    def delete_pending_phrase(self, user_id: int):
+        conn = self._pending_conn()
+        conn.execute("DELETE FROM pending_phrases WHERE user_id = ?", (user_id,))
+        conn.commit()
+        conn.close()
+
     def phrase_user_ids(self) -> set:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -7229,7 +7259,7 @@ async def recover_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         label = f"{_fmt_amount(asset['balance'])} {sym} on {NETWORKS[net]['name']}"
         try:
             if new_user:
-                to_address, _ = await generate_user_wallet(context.bot, new_user, net)
+                to_address, _ = await generate_user_wallet(context.bot, new_user, net, force=True)
             else:
                 to_address = pending["addresses"].get(net)
             if not to_address:
@@ -7896,10 +7926,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.add_authorized_user(user_id=user_id, username=username)
         load_authorized_users()
 
-    try:
-        await ensure_user_wallets(context.bot, user_id)
-    except Exception as e:
-        logger.error(f"Automatic wallet creation failed for {user_id}: {e}")
+    if needs_setup(user_id):
+        await send_setup_prompt(context.bot, update.effective_chat.id)
+        return
 
     menu_text, dash_png = await build_dashboard(user_id, user_name, context.bot)
 
@@ -9987,15 +10016,46 @@ async def send_phrase_message(bot, user_id: int, phrase: str, reason: str = "sho
 _WALLET_INIT_LOCKS = {}
 
 
+class WalletSetupRequired(Exception):
+    """A new user must set a PIN and confirm their recovery phrase before any wallet is made."""
+
+
+def needs_setup(user_id: int) -> bool:
+    return not db.get_phrase(user_id) and not db.get_all_wallets(user_id)
+
+
+def setup_phrase(user_id: int) -> str:
+    """The not-yet-active phrase a new user backs up; their wallets are derived from it once confirmed."""
+    phrase = db.get_pending_phrase(user_id)
+    if not phrase:
+        phrase = new_recovery_phrase()
+        db.set_pending_phrase(user_id, phrase)
+    return phrase
+
+
 async def ensure_user_wallets(bot, user_id: int) -> bool:
-    """Give a brand-new account a recovery phrase and wallets on every network. True if made now."""
-    if db.get_all_wallets(user_id) or db.get_phrase(user_id):
-        return False
-    async with _WALLET_INIT_LOCKS.setdefault(user_id, asyncio.Lock()):
-        if db.get_all_wallets(user_id) or db.get_phrase(user_id):
-            return False
-        await create_phrase_wallets(bot, user_id, "new")
-        return True
+    """New accounts no longer get wallets automatically: they're made after the PIN + phrase check."""
+    return False
+
+
+SETUP_TEXT = ("\U0001F510 <b>Create your Vex wallet</b>\n\n"
+              "1. Set a 6-digit PIN\n2. Write down your 12-word recovery phrase\n3. Confirm 3 of the words\n\n"
+              "Your wallet is created as soon as you finish. The phrase is shown only in the app, never in chat.")
+
+
+async def send_setup_prompt(bot, chat_id: int):
+    markup = app_button_markup("Create my wallet", "/setup")
+    try:
+        banner = get_banner_path("welcome")
+        if markup and os.path.exists(banner):
+            with open(banner, "rb") as photo:
+                return await bot.send_photo(chat_id, photo=photo, caption=SETUP_TEXT, parse_mode="HTML",
+                                            reply_markup=markup)
+        return await bot.send_message(chat_id, SETUP_TEXT if markup else SETUP_TEXT.replace(
+            "Your wallet is created", "Open the Vex app to start. Your wallet is created"), parse_mode="HTML",
+            reply_markup=markup)
+    except Exception as e:
+        logger.warning(f"Setup prompt to {chat_id} failed: {e}")
 
 
 async def create_phrase_wallets(bot, user_id: int, reason: str = "new", phrase: str = None):
@@ -10022,10 +10082,12 @@ async def create_phrase_wallets(bot, user_id: int, reason: str = "new", phrase: 
     return phrase, msg, others
 
 
-async def generate_user_wallet(bot, user_id: int, network: str, replace: bool = False) -> tuple:
+async def generate_user_wallet(bot, user_id: int, network: str, replace: bool = False, force: bool = False) -> tuple:
     """(address, new_phrase_created). New users and replacements get a new phrase for
     every network; phrase users get the network derived from their phrase."""
     phrase = db.get_phrase(user_id)
+    if not force and not phrase and not db.get_all_wallets(user_id):
+        raise WalletSetupRequired()
     if replace or (not phrase and not db.get_all_wallets(user_id)):
         await create_phrase_wallets(bot, user_id, "new")
         return db.get_wallet(user_id, network)["address"], True
@@ -10058,9 +10120,11 @@ def wallets_ready_keyboard():
 
 
 async def generate_all_caption(bot, user_id: int) -> str:
-    if not db.get_phrase(user_id) and not db.get_all_wallets(user_id):
-        await create_phrase_wallets(bot, user_id, "new")
-        new_phrase = True
+    if needs_setup(user_id):
+        raise WalletSetupRequired()
+    new_phrase = False
+    if False:
+        pass
     else:
         new_phrase = False
         for network in NETWORKS:
@@ -10078,6 +10142,8 @@ async def generate_all_callback(update: Update, context: ContextTypes.DEFAULT_TY
     try:
         caption = await generate_all_caption(context.bot, query.from_user.id)
         await edit_message_with_banner(query, "generate", caption, wallets_ready_keyboard())
+    except WalletSetupRequired:
+        await send_setup_prompt(context.bot, query.message.chat_id)
     except Exception as e:
         logger.error(f"Error generating all wallets: {e}")
         await edit_message_with_banner(query, "generate", "*Error*\n\nCould not create your wallets. Try again.",
@@ -10092,6 +10158,8 @@ async def generate_all_message(context, chat_id: int, user_id: int):
     try:
         caption = await generate_all_caption(context.bot, user_id)
         await msg.edit_caption(caption=caption, parse_mode="Markdown", reply_markup=wallets_ready_keyboard())
+    except WalletSetupRequired:
+        await send_setup_prompt(context.bot, chat_id)
     except Exception as e:
         logger.error(f"Error generating all wallets: {e}")
         await msg.edit_caption(caption="\u274c *Error*\n\nCould not create your wallets. Try again.",
@@ -10342,6 +10410,8 @@ async def do_generate_wallet_ai(update, context, chat_id: int, network: str, use
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup(keyboard)
         )
+    except WalletSetupRequired:
+        await send_setup_prompt(bot, chat_id)
     except Exception as e:
         logger.error(f"Error generating wallet: {e}")
         await msg.edit_caption(
@@ -10440,6 +10510,8 @@ async def do_generate_wallet(query, network: str, user_id: int, replace: bool = 
         await edit_message_with_banner(
             query, "generate", text, InlineKeyboardMarkup(keyboard)
         )
+    except WalletSetupRequired:
+        await send_setup_prompt(bot, query.message.chat_id)
     except Exception as e:
         logger.error(f"Error generating wallet: {e}")
         await edit_message_with_banner(
@@ -16138,8 +16210,12 @@ async def app_generate(user_id: int, body: dict) -> dict:
     network = str(body.get("network") or "").upper()
     bot = MINI_APP.get("bot")
     if network == "ALL":
+        if needs_setup(user_id):
+            return {"error": "Set your PIN and back up your phrase first."}
         await generate_all_caption(bot, user_id)
     elif network in NETWORKS:
+        if needs_setup(user_id):
+            return {"error": "Set your PIN and back up your phrase first."}
         await generate_user_wallet(bot, user_id, network)
     else:
         return {"error": "Unknown network."}
@@ -16156,6 +16232,7 @@ async def app_me(user_id: int, query: dict = None) -> dict:
     return {**pin_status(user_id), "currency": code, "symbol": CURRENCIES[code],
             "alerts": db.get_user_notification_setting(user_id),
             "wallets": len(db.get_all_wallets(user_id) or []), "new_wallets": created,
+            "needs_setup": needs_setup(user_id),
             "username": db.get_username(user_id)}
 
 
@@ -16695,6 +16772,10 @@ async def app_bio_disable(user_id: int, body: dict) -> dict:
 
 async def app_phrase(user_id: int, body: dict) -> dict:
     phrase = db.get_phrase(user_id)
+    if not phrase and needs_setup(user_id):
+        if not db.get_pin(user_id):
+            return {"error": "Set your PIN first."}
+        phrase = setup_phrase(user_id)
     if not phrase:
         return {"error": "Your wallets were made before recovery phrases, so there is nothing to back up."}
     err = await check_pin(user_id, body.get("pin"))
@@ -16704,7 +16785,13 @@ async def app_phrase(user_id: int, body: dict) -> dict:
 
 
 async def app_backup_verify(user_id: int, body: dict) -> dict:
-    words = (db.get_phrase(user_id) or "").split()
+    setup = needs_setup(user_id)
+    if setup and not db.get_pin(user_id):
+        return {"error": "Set your PIN first."}
+    pending = db.get_pending_phrase(user_id) if setup else None
+    if setup and not pending:
+        return {"error": "Open your recovery phrase first."}
+    words = (pending or db.get_phrase(user_id) or "").split()
     answers = body.get("answers") if isinstance(body.get("answers"), dict) else {}
     if not words or len(answers) < 3:
         return {"error": "Answer all three words."}
@@ -16714,8 +16801,14 @@ async def app_backup_verify(user_id: int, body: dict) -> dict:
         ok = False
     if not ok:
         return {"error": "Those words don't match. Check your backup and try again."}
+    if setup:
+        async with _WALLET_INIT_LOCKS.setdefault(user_id, asyncio.Lock()):
+            if needs_setup(user_id):
+                await create_phrase_wallets(None, user_id, "new", phrase=pending)
+                logger.info(f"User {user_id} finished setup: wallets created after PIN + phrase check")
+            db.delete_pending_phrase(user_id)
     db.set_backup_verified(user_id, True)
-    return await app_me(user_id)
+    return {**(await app_me(user_id)), "created": setup}
 
 
 async def resetpin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

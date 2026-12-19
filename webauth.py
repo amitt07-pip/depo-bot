@@ -3,15 +3,18 @@ Telegram Login Widget sign-in, and linking a Telegram account to an email accoun
 
 Email-only accounts use negative user ids, so they never collide with Telegram ids."""
 import asyncio
+import base64
 import hashlib
 import hmac
 import html
+import json
 import logging
 import os
 import re
 import secrets
 import sqlite3
 import time
+from urllib.parse import urlencode
 
 import aiohttp
 
@@ -23,6 +26,8 @@ CODE_TTL = 15 * 60
 CODE_TRIES = 5
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[A-Za-z]{2,}$")
 RESEND_API = "https://api.resend.com/emails"
+GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
 
 
 def _esc(value) -> str:
@@ -104,6 +109,10 @@ class WebAuth:
             c.execute("CREATE TABLE IF NOT EXISTS web_codes (email TEXT NOT NULL, purpose TEXT NOT NULL, "
                       "code_hash TEXT NOT NULL, expires REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, "
                       "PRIMARY KEY (email, purpose))")
+            try:
+                c.execute("ALTER TABLE web_accounts ADD COLUMN google_sub TEXT")
+            except sqlite3.OperationalError:
+                pass
 
     def account(self, email: str = None, account_id: int = None, user_id: int = None):
         with self._conn() as c:
@@ -495,6 +504,73 @@ class WebAuth:
                       (user["id"], user["id"], acc["id"]))
             c.execute("UPDATE web_sessions SET user_id = ? WHERE account_id = ?", (user["id"], acc["id"]))
         return {"ok": True, "telegram": user.get("username") or user.get("first_name")}
+
+    # ------------------------------------------------------------------ Google
+    @staticmethod
+    def google_config():
+        cid, secret = os.getenv("GOOGLE_CLIENT_ID", "").strip(), os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+        return (cid, secret) if cid and secret else None
+
+    def google_auth_url(self, redirect_uri: str, state: str, nonce: str) -> str:
+        cid, _ = self.google_config()
+        q = {"client_id": cid, "redirect_uri": redirect_uri, "response_type": "code", "scope": "openid email profile",
+             "state": state, "nonce": nonce, "prompt": "select_account"}
+        return GOOGLE_AUTH + "?" + urlencode(q)
+
+    async def google_exchange(self, code: str, redirect_uri: str, nonce: str):
+        """Swap the authorisation code for Google's ID token and return its verified claims (or None)."""
+        cid, secret = self.google_config()
+        try:
+            async with aiohttp.ClientSession() as http:
+                async with http.post(GOOGLE_TOKEN, data={
+                        "code": code, "client_id": cid, "client_secret": secret, "redirect_uri": redirect_uri,
+                        "grant_type": "authorization_code"}, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                    data = await r.json(content_type=None)
+            payload = data["id_token"].split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        except Exception as e:
+            logger.warning(f"Google token exchange failed: {type(e).__name__}")
+            return None
+        # Received straight from Google's token endpoint over TLS, so the signature check is not needed.
+        if (claims.get("aud") != cid or claims.get("iss") not in ("https://accounts.google.com", "accounts.google.com")
+                or float(claims.get("exp", 0)) < time.time() or not hmac.compare_digest(str(claims.get("nonce", "")), nonce)
+                or not claims.get("sub") or not claims.get("email") or claims.get("email_verified") not in (True, "true")):
+            return None
+        return claims
+
+    async def google_login(self, claims: dict):
+        """Sign in (or sign up) with a verified Google identity; returns (data, session token)."""
+        sub, email = str(claims["sub"]), norm_email(claims["email"])
+        if not EMAIL_RE.match(email):
+            return {"error": "This Google account has no usable email."}, None
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM web_accounts WHERE google_sub = ?", (sub,)).fetchone()
+        acc = dict(row) if row else self.account(email=email)
+        created = False
+        if acc is None:
+            with self._conn() as c:
+                cur = c.execute("INSERT INTO web_accounts (email, pw_hash, salt, verified, google_sub) "
+                                "VALUES (?, '', '', 1, ?)", (email, sub))
+                c.execute("UPDATE web_accounts SET user_id = ? WHERE id = ?", (-cur.lastrowid, cur.lastrowid))
+            acc, created = self.account(email=email), True
+        elif acc.get("google_sub") != sub:
+            if acc.get("google_sub"):
+                return {"error": "This email is already linked to a different Google account."}, None
+            with self._conn() as c:
+                if acc["verified"]:
+                    c.execute("UPDATE web_accounts SET google_sub = ? WHERE id = ?", (sub, acc["id"]))
+                else:
+                    # Unverified sign-up: Google proves the inbox owner, so drop any password set by someone else.
+                    c.execute("UPDATE web_accounts SET google_sub = ?, verified = 1, pw_hash = '', salt = '' "
+                              "WHERE id = ?", (sub, acc["id"]))
+                    created = True
+            acc = self.account(account_id=acc["id"])
+        if created and self.on_verified:
+            try:
+                await self.on_verified(acc["user_id"])
+            except Exception as e:
+                logger.warning(f"Post-signup setup failed for {acc['user_id']}: {e}")
+        return {"ok": True, "new": created}, self.new_session(acc["user_id"], acc["id"])
 
     def whoami(self, sess: dict) -> dict:
         acc = self.account(account_id=sess["account_id"]) if sess.get("account_id") is not None else None

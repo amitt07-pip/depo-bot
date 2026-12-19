@@ -49,7 +49,15 @@ def frame(i, n, base, tile, logos):
     p = ease((t - 0.12) / 0.2)
     if p > 0:
         col = tuple(int(ac.BG[k] + (ac.TEXT[k] - ac.BG[k]) * p) for k in range(3))
-        d.text((262 + (1 - p) * 40, 82), "VEX", font=ac._font("SpaceGrotesk.ttf", 96, b"Bold"), fill=col)
+        x0 = 262 + (1 - p) * 40
+        big = ac._font("Inter.ttf", 92, b"ExtraBold")
+        d.text((x0, 182), "Vex", font=big, fill=col, anchor="ls")
+        soft = tuple(int(ac.BG[k] + (141, 147, 179)[k] * p - ac.BG[k] * p) for k in range(3))
+        x1 = x0 + d.textlength("Vex", font=big) + 14
+        small = ac._font("Inter.ttf", 24, b"Bold")
+        for ch in "WALLET":
+            d.text((x1, 160), ch, font=small, fill=soft, anchor="ls")
+            x1 += d.textlength(ch, font=small) + 7
         d.rounded_rectangle([266, 196, 266 + int(84 * p), 202], radius=3, fill=ACCENT)
     q = ease((t - 0.24) / 0.2)
     if q > 0:

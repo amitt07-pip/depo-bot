@@ -577,6 +577,11 @@ background:radial-gradient(520px 380px at 50% 42%,rgba(110,116,255,.2),transpare
 .swrv .ar{color:var(--muted)}.swrv .ar svg.i{transform:rotate(180deg)}
 .swpair{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:12px}.swpair .logo{width:48px;height:48px}.swpair .ar{color:var(--muted)}
 @media(min-width:960px){.swwrap{max-width:560px;margin:0 auto}}
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:50px;border-radius:14px;background:#fff;color:#1f1f1f;font-weight:700;font-size:15px;text-decoration:none;border:1px solid #dadce0;transition:transform .12s,box-shadow .2s;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.gbtn:hover{box-shadow:0 8px 26px rgba(0,0,0,.35)}.gbtn:active{transform:scale(.98)}
+.wm{display:inline-flex;align-items:baseline;gap:7px;font-weight:800;letter-spacing:-.4px;color:#fff;white-space:nowrap}
+.wm small{font-size:.5em;font-weight:700;letter-spacing:.32em;color:#8d93b3;transform:translateY(-.32em)}
+#boot .wm{font-size:26px;animation:afade .5s .35s both}
 #navl{position:fixed;inset:0;z-index:5;display:grid;place-items:center;align-content:center;gap:22px;pointer-events:none;
 background:radial-gradient(420px 300px at 50% 45%,rgba(110,116,255,.14),transparent 70%),var(--bg);opacity:0;visibility:hidden;transition:opacity .25s ease,visibility .25s}
 nav.tabs,.tabs{z-index:7}
@@ -588,7 +593,7 @@ nav.tabs,.tabs{z-index:7}
 </style>
 </head>
 <body>
-<div id="boot"><div class="vxbox"></div><div class="bar"><i></i></div></div>
+<div id="boot"><div class="vxbox"></div><span class="wm">Vex<small>WALLET</small></span><div class="bar"><i></i></div></div>
 <script>
 function vxMark(k) {
   const L = "M128 136 L236 136 L256 392 Z", R = "M384 136 L276 136 L256 392 Z";
@@ -608,7 +613,7 @@ document.querySelector("#boot .vxbox").innerHTML = vxMark("bt");
 <div class="ptr" id="ptr">Release to refresh</div>
 <main id="view"></main>
 <nav class="tabs">
-  <div class="side-brand brand"><i>V</i>Vex Wallet</div>
+  <div class="side-brand brand"><i>V</i><span class="wm">Vex<small>WALLET</small></span></div>
   <button class="tab on" data-tab="balances" data-ic="wallet">Wallet</button>
   <button class="tab" data-tab="send" data-ic="send">Send</button>
   <button class="tab" data-tab="swap" data-ic="swap">Swap</button>
@@ -718,6 +723,9 @@ async function showAuth(mode) {
     renderAuth();
   });
 }
+const GBTN = m => `<a class="gbtn" href="/api/auth/google/start?mode=${m}" onclick="haptic()"><svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>${m === "signup" ? "Sign up with Google" : "Continue with Google"}</a><div class="or">or use email</div>`;
+const GERR = {cancelled: "Google sign-in was cancelled.", failed: "Google sign-in failed. Try again.", busy: "Too many tries. Wait a few minutes.",
+  linked: "This email is already linked to a different Google account.", denied: "You are not authorised to use Vex."};
 function renderAuth() {
   const el = document.getElementById("auth"), m = A.mode;
   const field = (id, type, ph, ac) => type === "password"
@@ -728,6 +736,7 @@ function renderAuth() {
   let body = "";
   if (m === "login" || m === "signup") {
     body = `<div class="seg"><button class="${m === "login" ? "on" : ""}" onclick="A.mode='login';renderAuth()">Log in</button><button class="${m === "signup" ? "on" : ""}" onclick="A.mode='signup';renderAuth()">Sign up</button></div>
+      ${CFG && CFG.google ? GBTN(m) : ""}
       ${field("aemail", "email", "Email", "email")}${field("apass", "password", m === "signup" ? "Password (8+ characters)" : "Password", m === "signup" ? "new-password" : "current-password")}
       <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">${m === "login" ? "Log in" : "Create account"}</button>
       ${m === "login" ? `<a href="#" class="alink" onclick="A.mode='forgot';renderAuth();return false">Forgot password?</a>` : ""}
@@ -744,11 +753,13 @@ function renderAuth() {
     body = `<h3>Forgot password</h3><p class="hint">We'll email you a code to set a new one.</p>${field("aemail", "email", "Email", "email")}
       <div class="err" id="aerr"></div><button class="btn full" id="ago" onclick="authSubmit()">Send code</button>${back}`;
   }
-  el.innerHTML = authBg() + `<div class="abox"><a href="#" class="aback" onclick="if (['/login','/signup'].includes(location.pathname)) setPath('/', true); showLanding();return false">${ic("back")} Back</a>${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i>Vex Wallet</div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
+  el.innerHTML = authBg() + `<div class="abox"><a href="#" class="aback" onclick="if (['/login','/signup'].includes(location.pathname)) setPath('/', true); showLanding();return false">${ic("back")} Back</a>${m === "verify" || m === "reset" ? "" : `<div class="brand big"><i>V</i><span class="wm">Vex<small>WALLET</small></span></div><p class="hint">Multi-chain crypto wallet · Telegram &amp; web</p>`}${body}</div>`;
   if (document.getElementById("otp")) { setupOtp(m === "verify"); resendTick(); }
   const np = document.querySelector('input[autocomplete="new-password"]'); if (np) np.addEventListener("input", () => pwMeter(np.value));
   const e = document.getElementById("aemail"); if (e) e.value = A.email;
   const w = document.getElementById("tgw"); if (w) tgWidget(w, onTgLogin);
+  const ge = new URLSearchParams(location.search).get("err"), ae = document.getElementById("aerr");
+  if (ge && ge.startsWith("google_") && ae) { ae.textContent = GERR[ge.slice(7)] || GERR.failed; history.replaceState(history.state, "", location.pathname); }
   el.querySelectorAll("input").forEach(i => i.addEventListener("keydown", ev => { if (ev.key === "Enter") authSubmit(); }));
   const first = el.querySelector(m === "verify" || m === "reset" ? "#otp input" : "#aemail"); if (first && !("ontouchstart" in window)) first.focus();
 }
@@ -2458,6 +2469,7 @@ async function saveUsername() {
 // ---------- onboarding, reset, landing
 let ONB = false;
 function needOnboard() {
+  if (me && me.needs_setup) return true;
   if (!me || !me.has_phrase || me.backup_verified) return false;
   let skipped = false; try { skipped = localStorage.getItem("vex_onb_" + BAL_KEY) === "1"; } catch (e) {}
   return me.new_wallets || (!me.has_pin && !skipped);
@@ -2469,15 +2481,16 @@ function afterMe() {
 }
 function onboard(title) {
   ONB = true; setBack(null); scrollTo(0, 0);
+  const setup = me && me.needs_setup;
   view.innerHTML = `<div class="onb"><div class="onb-ic">${ic("shield")}</div>
-    <h2>${esc(title || "Your wallet is ready")}</h2>
-    <p>Your addresses are ready to receive crypto. Take a minute to protect them.</p>
+    <h2>${esc(title || (setup ? "Create your wallet" : "Your wallet is ready"))}</h2>
+    <p>${setup ? "Three quick steps keep your crypto safe. Your wallet is created as soon as you finish." : "Your addresses are ready to receive crypto. Take a minute to protect them."}</p>
     <div class="steps">
       <div class="stp ${me.has_pin ? "done" : ""}"><b>${me.has_pin ? ic("check") : 1}</b><span>Create a 6-digit PIN<small>Needed to send, swap and view your phrase</small></span></div>
       <div class="stp"><b>2</b><span>Write down your recovery phrase<small>12 words that restore your wallet anywhere</small></span></div>
-      <div class="stp"><b>3</b><span>Confirm 3 words<small>So you know your backup is right</small></span></div></div>
+      <div class="stp"><b>3</b><span>Confirm 3 words<small>${setup ? "Then your wallet is created" : "So you know your backup is right"}</small></span></div></div>
     <button class="btn full" onclick="onboardGo()">${me.has_pin ? "Back up my phrase" : "Get started"}</button>
-    <button class="btn ghost full" style="margin-top:10px" onclick="onboardLater()">I'll do it later</button></div>`;
+    ${setup ? `<p class="hint" style="margin-top:14px">Required for every new wallet. Vex never sends your phrase in chat or email.</p>` : `<button class="btn ghost full" style="margin-top:10px" onclick="onboardLater()">I'll do it later</button>`}</div>`;
 }
 async function onboardGo() {
   haptic();
@@ -2547,7 +2560,7 @@ function renderLanding() {
   const F = (icn, t, d) => `<div class="feat"><b>${ic(icn)}</b><h3>${t}</h3><p>${d}</p></div>`;
   const mrow = (sym, net, v, amt) => `<div class="item">${logo(sym)}<div class="grow"><div class="name">${sym}</div><div class="sub">${net}</div></div><div class="right"><div class="amt">${v}</div><div class="val">${amt}</div></div></div>`;
   el.innerHTML = `<div class="land">
-    <div class="lnav"><div class="brand"><i>V</i>Vex Wallet</div><div><button class="btn ghost" onclick="showAuth('login')">Log in</button><button class="btn" onclick="showAuth('signup')">Sign up</button></div></div>
+    <div class="lnav"><div class="brand"><i>V</i><span class="wm">Vex<small>WALLET</small></span></div><div><button class="btn ghost" onclick="showAuth('login')">Log in</button><button class="btn" onclick="showAuth('signup')">Sign up</button></div></div>
     <section class="lhero"><div>
       <h1>Crypto made simple.<br><em>Secure by design.</em></h1>
       <p>Hold, send, receive and swap your crypto in one wallet, right inside Telegram or here on the web. Your keys come from a recovery phrase only you hold.</p>
@@ -2694,7 +2707,9 @@ function renderQuiz(msg) {
 }
 async function submitQuiz() {
   if (Object.keys(Q.picks).length < 3) { renderQuiz("Pick a word for each spot."); return; }
-  try { me = await post("/api/backup/verify", {answers: Q.picks}); toast("Backup verified"); if (ONB) { onboardDone(); return; } try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {} moreOpen("backup"); }
+  try {
+    me = await post("/api/backup/verify", {answers: Q.picks});
+    if (me.created) { for (const k in cache) delete cache[k]; dropBal(); prefetched = false; toast("Wallet created"); } else toast("Backup verified"); if (ONB) { onboardDone(); return; } try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {} moreOpen("backup"); }
   catch (e) { Q.picks = {}; renderQuiz(e.message); }
 }
 
@@ -2720,6 +2735,11 @@ function navLoad() {
   setTimeout(check, 30);
 }
 function go(t) {
+  if (me && me.needs_setup) {
+    tab = "onboard"; closeSheet(); document.querySelectorAll(".tab").forEach(b => b.classList.remove("on"));
+    if (!ONB) onboard(); else toast("Finish creating your wallet first");
+    return;
+  }
   if (t !== tab || assetView) navLoad();
   if (t === "deposit" && tab !== "deposit") { depTok = depNet = null; depQuery = ""; if (depPreset) { [depTok, depNet] = depPreset; depPreset = null; } }
   scrollTo(0, 0);
