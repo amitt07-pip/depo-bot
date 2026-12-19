@@ -153,7 +153,7 @@ section{padding:18px 18px}.bar{padding:12px 16px}}
 
 def render(page: str, origin: str, contact_email: str = "") -> str:
     title, lead, sections = PAGES[page]
-    host = origin.split("://", 1)[-1] or "app.vexwallet.app"
+    host = "app.vexwallet.app"
     e = html.escape
     contact = '<p>Questions or requests about this page: message <a href="https://t.me/UseVexBot">@UseVexBot</a> on Telegram'
     if contact_email:
@@ -169,9 +169,9 @@ def render(page: str, origin: str, contact_email: str = "") -> str:
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} · Vex Wallet</title>
 <meta name="description" content="{e(desc)}"><meta name="theme-color" content="#0b0d12">
-<link rel="canonical" href="{e(origin)}/{page}"><link rel="icon" href="/favicon.png">
+<link rel="canonical" href="https://{host}/{page}"><link rel="icon" href="/favicon.png">
 <meta property="og:title" content="{e(title)} · Vex Wallet"><meta property="og:description" content="{e(desc)}">
-<meta property="og:image" content="{e(origin)}/og.png"><style>{CSS}</style></head><body>
+<meta property="og:image" content="https://{host}/og.png"><style>{CSS}</style></head><body>
 <header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.svg" alt=""><span class="wm">Vex<small>WALLET</small></span></a>
 <a class="btn" href="/">Open Vex</a></div></header>
 <div class="wrap"><nav class="toc"><b>On this page</b>{toc}</nav><main>
