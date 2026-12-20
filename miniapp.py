@@ -22,6 +22,12 @@ _LOGO_ALIASES = {"POL": "matic", "TON": "gram", "TONCOIN": "gram", "WBNB": "bnb"
 MAX_AGE = 24 * 3600
 
 
+# Changes that make no sense for (or could lock out) the shared vexwallet.app wallet.
+VEX_BLOCKED = {"/api/pin/set", "/api/pin/reset", "/api/wallets/generate", "/api/wallets/reset", "/api/username",
+               "/api/backup/verify", "/api/bio/challenge", "/api/bio/enable", "/api/bio/disable",
+               "/api/gifts/transfer", "/api/gifts/convert", "/api/auth/link"}
+
+
 def verify_init_data(init_data: str, bot_token: str, max_age: int = MAX_AGE):
     """Telegram user dict if `init_data` is validly signed for this bot, else None."""
     if not init_data or not bot_token:
@@ -68,6 +74,12 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
         if not api.allowed(user["id"]):
             raise web.HTTPForbidden(text=json.dumps({"error": "You are not authorised to use the bot."}),
                                     content_type="application/json")
+        if request.headers.get("X-Vex-Act") == "vex":
+            if not getattr(api, "owner", lambda _u: False)(user["id"]):
+                deny(403, "Only the owner can open vexwallet.app.")
+            if request.method == "POST" and request.path in VEX_BLOCKED:
+                deny(403, "This isn't available for vexwallet.app.")
+            return {"id": getattr(api, "VEX_ID", 0), "owner": user["id"]}
         return user
 
     def handler(fn):

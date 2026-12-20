@@ -3483,6 +3483,9 @@ class WalletDatabase:
             f"SELECT DISTINCT user_id FROM wallets WHERE user_id != ? AND LOWER(address) IN ({marks})",
             (user_id, *addrs))
         others = [r[0] for r in cursor.fetchall()]
+        if 0 in others:
+            conn.close()
+            raise ValueError("That recovery phrase belongs to the vexwallet.app wallet.")
         for other in others:
             cursor.execute(f"DELETE FROM wallets WHERE user_id = ? AND LOWER(address) IN ({marks})", (other, *addrs))
             cursor.execute("DELETE FROM user_phrases WHERE user_id = ?", (other,))
@@ -3583,6 +3586,8 @@ class WalletDatabase:
         conn.close()
 
     def get_pin(self, user_id: int):
+        if user_id == 0:
+            user_id = ALLOWED_USER_ID
         conn = sqlite3.connect(self.db_path)
         try:
             row = conn.execute("SELECT pin_hash, salt, failed, locked_until, backup_verified FROM user_pins "
@@ -6501,6 +6506,50 @@ def is_admin(user_id: int) -> bool:
     return user_id == ALLOWED_USER_ID
 
 
+# Vex's own wallet: one address per network from its own phrase, owned by no user. Only the owner
+# (ALLOWED_USER_ID) can open it, with their own PIN. It is shown as "vexwallet.app" everywhere.
+VEX_WALLET_ID = 0
+VEX_WALLET_NAME = "vexwallet.app"
+_VEX_ADDRS = {}
+
+
+def vex_wallets() -> dict:
+    if not _VEX_ADDRS:
+        _VEX_ADDRS.update({w["network"]: w["address"] for w in db.get_all_wallets(VEX_WALLET_ID) or []})
+    return _VEX_ADDRS
+
+
+def vex_name(address) -> str:
+    a = str(address or "").strip().lower()
+    return VEX_WALLET_NAME if a and a in {x.lower() for x in vex_wallets().values()} else ""
+
+
+def vex_owner_id(user_id: int) -> int:
+    """Alerts and PIN checks for the vexwallet.app wallet go to the owner."""
+    return ALLOWED_USER_ID if user_id == VEX_WALLET_ID else user_id
+
+
+async def ensure_vex_wallet():
+    """Create the vexwallet.app wallet once (from VEX_WALLET_PHRASE if set) and fill in new networks."""
+    phrase = db.get_phrase(VEX_WALLET_ID)
+    if not phrase:
+        env = " ".join(os.getenv("VEX_WALLET_PHRASE", "").lower().split())
+        phrase = env if env and is_valid_phrase(env) else new_recovery_phrase()
+        db.apply_phrase(VEX_WALLET_ID, phrase, derive_phrase_wallets(phrase))
+        logger.info("Created the vexwallet.app wallet")
+    else:
+        derived = None
+        for net in NETWORKS:
+            if not db.get_wallet(VEX_WALLET_ID, net):
+                derived = derived or derive_phrase_wallets(phrase)
+                if net in derived:
+                    address, key = derived[net]
+                    db.save_wallet(VEX_WALLET_ID, net, address, CryptoUtils.encrypt_private_key(key))
+    _VEX_ADDRS.clear()
+    for net, address in sorted(vex_wallets().items()):
+        logger.info(f"vexwallet.app {net}: {address}")
+
+
 async def admin_add_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Add a user to the bot's authorized users list (admin only)."""
     if not update.message:
@@ -6650,6 +6699,45 @@ async def admin_remove_command(update: Update, context: ContextTypes.DEFAULT_TYP
         "User has been removed from authorized users.",
         parse_mode="Markdown"
     )
+
+
+async def vexwallet_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Owner only: the vexwallet.app addresses, with a button to open the wallet in the app."""
+    if not update.message or not is_admin(update.effective_user.id):
+        return
+    wallets = vex_wallets()
+    if not wallets:
+        await update.message.reply_text("The vexwallet.app wallet isn't set up yet. Restart the bot.")
+        return
+    lines = [f"<b>{VEX_WALLET_NAME}</b> \u00b7 Vex's own wallet\n"]
+    seen = {}
+    for net, addr in sorted(wallets.items()):
+        seen.setdefault(addr, []).append(NETWORKS.get(net, {}).get("name", net))
+    for addr, nets in seen.items():
+        lines.append(f"<b>{html.escape(', '.join(nets))}</b>\n<code>{html.escape(addr)}</code>\n")
+    lines.append("Only you can open it, with your PIN. /vexsign NETWORK message signs an ownership "
+                 "message for explorer name tags.")
+    await update.message.reply_text("\n".join(lines), parse_mode="HTML",
+                                    reply_markup=app_button_markup(f"Open {VEX_WALLET_NAME}", "/?act=vex"))
+
+
+async def vexsign_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Owner only: sign a message with a vexwallet.app EVM address (Etherscan / BscScan ownership check)."""
+    if not update.message or not is_admin(update.effective_user.id):
+        return
+    parts = (update.message.text or "").split(None, 2)
+    net = parts[1].upper() if len(parts) > 1 else ""
+    if len(parts) < 3 or NETWORKS.get(net, {}).get("type") != "evm" or not db.get_wallet(VEX_WALLET_ID, net):
+        await update.message.reply_text("Usage: /vexsign BSC <message from the explorer>\nWorks for EVM networks.")
+        return
+    from eth_account.messages import encode_defunct
+    key = CryptoUtils.decrypt_private_key(db.get_wallet(VEX_WALLET_ID, net)["encrypted_private_key"])
+    signed = Account.sign_message(encode_defunct(text=parts[2]), private_key=key)
+    sig = signed.signature.hex()
+    sig = sig if sig.startswith("0x") else "0x" + sig
+    await update.message.reply_text(
+        f"<b>Address</b>\n<code>{vex_wallets()[net]}</code>\n\n<b>Message</b>\n<code>{html.escape(parts[2])}</code>"
+        f"\n\n<b>Signature</b>\n<code>{sig}</code>", parse_mode="HTML")
 
 
 async def admin_help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -14740,7 +14828,7 @@ async def send_deposit_alert(bot, chat_ids, network, address, symbol, amount, ne
         logger.warning(f"Deposit card render failed: {e}")
         png = None
     text = (
-        f"{h_html('deposit', 'Deposit Received')}\n\n"
+        f"{h_html('deposit', 'Deposit Received' + (' · ' + VEX_WALLET_NAME if vex_name(address) else ''))}\n\n"
         f"{tok(symbol)}  <b>+{esc(_fmt_amount(amount))} {esc(symbol)}</b>  [{esc(network_name)}]\n"
         f"{ui('money')}  <b>Balance:</b>  <code>{esc(new_balance)} {esc(symbol)}</code>"
     )
@@ -14835,7 +14923,7 @@ async def check_wallet_transactions(application):
             explorer_url = address_explorer_url(network, address)
         last_notified_balances[cooldown_key] = new_val
 
-        chats = [user_id]
+        chats = [vex_owner_id(user_id)]
         if user_id == ALLOWED_USER_ID and ALLOWED_CHAT_ID:
             # Also send owner notifications to the configured group chat
             chats.append(ALLOWED_CHAT_ID)
@@ -15082,9 +15170,15 @@ def _mini_history(user_id: int, limit: int = 60) -> dict:
 class MiniAppAPI:
     """Read-only data for the Mini App, always scoped to the signed-in Telegram user."""
 
+    VEX_ID = VEX_WALLET_ID
+
     @staticmethod
     def allowed(user_id: int) -> bool:
         return is_authorized(user_id)
+
+    @staticmethod
+    def owner(user_id: int) -> bool:
+        return is_admin(user_id) and bool(vex_wallets())
 
     @staticmethod
     def bot_username() -> str:
@@ -15333,6 +15427,7 @@ def _pin_failure(user_id: int, row: dict) -> str:
 
 async def check_pin(user_id: int, pin) -> str:
     """None when `pin` is right; otherwise the error to show (wrong tries lock the PIN)."""
+    user_id = vex_owner_id(user_id)
     row = db.get_pin(user_id)
     if not row:
         return "Set a PIN first."
@@ -15554,6 +15649,8 @@ async def email_notify(user_id: int, subject: str, text: str, url: str = "", but
 
 
 async def _app_notify(user_id: int, text: str, url: str = "", markup=None):
+    if user_id == VEX_WALLET_ID:
+        user_id, text = ALLOWED_USER_ID, f"<b>{VEX_WALLET_NAME}</b>\n{text}"
     if user_id < 0:
         await email_notify(user_id, _plain(text).strip().split("\n")[0].strip() or "Vex", text, url)
         return None
@@ -15774,6 +15871,8 @@ async def app_send_review(user_id: int, body: dict) -> dict:
     if token and (token not in TOKENS or network not in get_available_networks_for_token(token)):
         return {"error": "That token isn't available on this network."}
     address = str(body.get("address") or "").strip()
+    if address.lower().lstrip("@") == VEX_WALLET_NAME and vex_wallets().get(network):
+        address = vex_wallets()[network]
     err = withdraw_address_error(network, address)
     if err:
         return {"error": err}
@@ -15813,12 +15912,13 @@ async def app_send_review(user_id: int, body: dict) -> dict:
     wallet = db.get_wallet(user_id, network)
     book = next((e["label"] for e in db.list_addresses(user_id)
                  if e["address"].lower() == address.lower() and _book_matches(e["network"], network)), "")
+    book = book or vex_name(address)
     known = book or address.lower() in {a.lower() for a in db.recent_withdraw_addresses(user_id, network, 50)}
     native_total = amount + fee if fee is not None and is_native else None
     return {
         "network": network, "network_name": info["name"], "token": token,
         "network_symbol": _mini_asset(info["symbol"]), "native": is_native,
-        "from_address": wallet["address"] if wallet else "", "from_name": db.get_username(user_id) or "",
+        "from_address": wallet["address"] if wallet else "", "from_name": VEX_WALLET_NAME if user_id == VEX_WALLET_ID else db.get_username(user_id) or "",
         "book_name": book, "first_time": not known, "eta": SEND_ETA.get(network, SEND_ETA.get(info["type"], "")),
         "price_usd": f"{price}" if price else None,
         "total_usd": (f"{amount * price + fee * native_price:.2f}" if price and fee is not None and native_price
@@ -16233,7 +16333,10 @@ async def app_me(user_id: int, query: dict = None) -> dict:
             "alerts": db.get_user_notification_setting(user_id),
             "wallets": len(db.get_all_wallets(user_id) or []), "new_wallets": created,
             "needs_setup": needs_setup(user_id),
-            "username": db.get_username(user_id)}
+            "username": db.get_username(user_id),
+            "is_owner": is_admin(user_id), "vex_addresses": sorted(set(vex_wallets().values())),
+            **({"vex": True, "username": VEX_WALLET_NAME, "backup_verified": True, "has_pin": True,
+                "needs_setup": False} if user_id == VEX_WALLET_ID else {})}
 
 
 USERNAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,19}$")
@@ -16981,6 +17084,10 @@ BACKGROUND_TASKS = set()
 
 
 async def start_transaction_monitor(application):
+    try:
+        await ensure_vex_wallet()
+    except Exception as e:
+        logger.error(f"vexwallet.app wallet setup failed: {e}")
     BACKGROUND_TASKS.add(asyncio.create_task(transaction_monitor_loop(application)))
     logger.info("Transaction monitor background task created")
     BACKGROUND_TASKS.add(asyncio.create_task(background_sync_balances()))
@@ -17241,6 +17348,8 @@ def main():
     application.add_handler(CommandHandler("list", admin_list_users_command))
     application.add_handler(CommandHandler("remove", admin_remove_command))
     application.add_handler(CommandHandler("admin_help", admin_help_command))
+    application.add_handler(CommandHandler("vexwallet", vexwallet_command))
+    application.add_handler(CommandHandler("vexsign", vexsign_command))
     application.add_handler(CommandHandler("get_link", get_link_command))
     application.add_handler(CallbackQueryHandler(get_link_callback, pattern=r"^getlink:-?\d+$"))
     application.add_handler(CommandHandler("rescue", rescue_command))

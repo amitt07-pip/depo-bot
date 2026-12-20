@@ -677,8 +677,11 @@ const view = document.getElementById("view");
 const CURRENCIES = ["USD", "INR", "EUR"];
 const cache = {};
 let CFG = null, WHO = null;
-function hdrs(json) { const h = {"X-Vex": "1"}; if (initData) h["X-Init-Data"] = initData; if (json) h["Content-Type"] = "application/json"; return h; }
-function authFail(r) { if (r.status === 401 && !tg) showLanding(); }
+let ACT = ""; try { ACT = new URLSearchParams(location.search).get("act") === "vex" ? "vex" : sessionStorage.getItem("vexAct") || ""; if (ACT) sessionStorage.setItem("vexAct", ACT); } catch (e) {}
+function vexSwitch(on) { try { on ? sessionStorage.setItem("vexAct", "vex") : sessionStorage.removeItem("vexAct"); } catch (e) {} const u = new URL(location.href); u.searchParams.delete("act"); if (on) u.searchParams.set("act", "vex"); location.replace(u.toString()); }
+const vexLabel = a => a && me && (me.vex_addresses || []).some(x => x.toLowerCase() === String(a).toLowerCase()) ? `<b>vexwallet.app</b> ` : "";
+function hdrs(json) { const h = {"X-Vex": "1"}; if (initData) h["X-Init-Data"] = initData; if (ACT) h["X-Vex-Act"] = ACT; if (json) h["Content-Type"] = "application/json"; return h; }
+function authFail(r) { if (r.status === 403 && ACT) return vexSwitch(false); if (r.status === 401 && !tg) showLanding(); }
 async function apost(path, body) {
   const r = await fetch(path, {method: "POST", headers: hdrs(true), body: JSON.stringify(body || {})});
   const d = await r.json().catch(() => ({error: "Server error"}));
@@ -880,6 +883,10 @@ function setAcct() {
   const sub = WHO && WHO.email ? (WHO.telegram ? "Email · Telegram linked" : "Email account") : user && user.username ? "@" + user.username : "Main wallet";
   document.getElementById("ava").textContent = String(name).slice(0, 1).toUpperCase();
   document.getElementById("acctName").textContent = name; document.getElementById("acctSub").textContent = sub;
+  if (me && me.vex) {
+    document.getElementById("acctName").textContent = "vexwallet.app"; document.getElementById("acctSub").textContent = "Vex's own wallet · owner"; document.getElementById("ava").textContent = "V";
+    if (!document.getElementById("vexbar")) document.body.insertAdjacentHTML("beforeend", `<button id="vexbar" onclick="vexSwitch(false)" style="position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:70;border:1px solid rgba(124,92,255,.5);background:rgba(20,16,40,.92);color:#fff;border-radius:999px;padding:8px 14px;font:600 12px/1 inherit;white-space:nowrap;box-shadow:0 6px 24px rgba(0,0,0,.35)">vexwallet.app · Exit</button>`);
+  }
 }
 let tab = "balances", depNet = null, cur = {code: "USD", symbol: "$"}, historyItems = [];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1510,8 +1517,8 @@ function txKV(i, n) {
   const pill = `<span class="st-pill ${stCls(i.status)}">${esc(i.status)}</span>`;
   return kv("Type", label) + kv("Status", pill) + kv("Date", esc(fullTime(i.iso) || i.time)) + kv("Asset", esc(i.asset)) +
     kv("Network", i.network ? netChip(i.network_symbol || i.asset, i.network_name || i.network) : "") +
-    kv("From", from ? `<code>${esc(short(from, 8, 8))}</code>${cp("from", "Address copied")}` : "") +
-    kv("To", to ? `<code>${esc(short(to, 8, 8))}</code>${cp("to", "Address copied")}` : "") +
+    kv("From", from ? `${vexLabel(from)}<code>${esc(short(from, 8, 8))}</code>${cp("from", "Address copied")}` : "") +
+    kv("To", to ? `${vexLabel(to)}<code>${esc(short(to, 8, 8))}</code>${cp("to", "Address copied")}` : "") +
     (i.hash && !sw && !i.live ? kv("On-chain details", `<span style="color:var(--muted)"><i class="spin"></i> Loading…</span>`) : "") +
     kv("Network fee", x.fee ? `${esc(x.fee)} ${esc(x.fee_symbol)}` : "") +
     kv("Confirmations", x.state === "confirmed" ? (x.confirmations || 1).toLocaleString() : x.state === "pending" ? "Waiting for the network" : "") +
@@ -2604,13 +2611,14 @@ async function moreOpen(section) {
     const subl = WHO && WHO.email ? (WHO.telegram ? "Email account · Telegram connected" : "Email account") : user && user.username ? "@" + user.username + " · Telegram" : "Telegram account";
     const bot = (CFG && CFG.telegram_bot) || "UseVexBot";
     view.innerHTML = `<div class="page-h"><h3 style="margin-left:0">Settings</h3></div>
-      <button class="prof" style="width:100%;text-align:left;color:inherit" onclick="editUsername()"><div class="ava">${esc(String(name).replace("@", "").slice(0, 1).toUpperCase())}</div><div class="grow"><b>${esc(name)}</b><small>${esc(subl)}</small></div><span class="pill">${me.username ? "Edit" : "Set username"}</span></button>
+      ${me.vex ? `<div class="prof"><div class="ava">V</div><div class="grow"><b>vexwallet.app</b><small>Vex's own wallet · only the owner can open it</small></div></div>` : `<button class="prof" style="width:100%;text-align:left;color:inherit" onclick="editUsername()"><div class="ava">${esc(String(name).replace("@", "").slice(0, 1).toUpperCase())}</div><div class="grow"><b>${esc(name)}</b><small>${esc(subl)}</small></div><span class="pill">${me.username ? "Edit" : "Set username"}</span></button>
       <div class="section"><span>Profile</span></div><div class="list">
-        ${R("user", "Username", me.username ? "@" + esc(me.username) + " · shown on your wallet" : "Choose a name to show on your wallet", me.username ? "" : '<span class="dot-w"></span> Not set', "editUsername()")}</div>
+        ${R("user", "Username", me.username ? "@" + esc(me.username) + " · shown on your wallet" : "Choose a name to show on your wallet", me.username ? "" : '<span class="dot-w"></span> Not set', "editUsername()")}</div>`}
       <div class="section"><span>Wallet</span></div><div class="list">
         ${R("receive", "Receive", "Deposit addresses and QR codes", "", "go('deposit')")}
         ${R("layers", "My wallets", me.wallets + " network" + (me.wallets === 1 ? "" : "s"), "", "moreOpen('wallets')")}
         ${R("book", "Address book", "Saved withdrawal addresses", "", "moreOpen('book')")}</div>
+      ${me.vex ? `<div class="section"><span>Vex wallet</span></div><div class="list">${R("layers", "Back to my wallet", "You are viewing vexwallet.app, Vex's own wallet", "", "vexSwitch(false)")}</div>` : me.is_owner ? `<div class="section"><span>Owner</span></div><div class="list">${R("layers", "vexwallet.app", "Vex's own addresses on every network · only you", "", "vexSwitch(true)")}</div>` : ""}
       <div class="section"><span>Security</span></div><div class="list">
         ${R("lock", "App PIN", "Protects sends, swaps and your phrase", me.has_pin ? "On" : '<span class="dot-w"></span> Off', "moreOpen('security')")}
         ${R("key", "Recovery phrase", !me.has_phrase ? "No recovery phrase" : "12-word backup of your wallets", !me.has_phrase ? "" : me.backup_verified ? "Backed up" : '<span class="dot-w"></span> Not backed up', "moreOpen('backup')")}</div>
