@@ -3485,7 +3485,7 @@ class WalletDatabase:
         others = [r[0] for r in cursor.fetchall()]
         if 0 in others:
             conn.close()
-            raise ValueError("That recovery phrase belongs to the vexwallet.app wallet.")
+            raise ValueError("That recovery phrase can't be imported.")
         for other in others:
             cursor.execute(f"DELETE FROM wallets WHERE user_id = ? AND LOWER(address) IN ({marks})", (other, *addrs))
             cursor.execute("DELETE FROM user_phrases WHERE user_id = ?", (other,))
@@ -6718,7 +6718,7 @@ async def vexwallet_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lines.append("Only you can open it, with your PIN. /vexsign NETWORK message signs an ownership "
                  "message for explorer name tags.")
     await update.message.reply_text("\n".join(lines), parse_mode="HTML",
-                                    reply_markup=app_button_markup(f"Open {VEX_WALLET_NAME}", "/?act=vex"))
+                                    reply_markup=app_button_markup(f"Open {VEX_WALLET_NAME}", "/?xa=1"))
 
 
 async def vexsign_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -15871,7 +15871,8 @@ async def app_send_review(user_id: int, body: dict) -> dict:
     if token and (token not in TOKENS or network not in get_available_networks_for_token(token)):
         return {"error": "That token isn't available on this network."}
     address = str(body.get("address") or "").strip()
-    if address.lower().lstrip("@") == VEX_WALLET_NAME and vex_wallets().get(network):
+    owner = user_id in (ALLOWED_USER_ID, VEX_WALLET_ID)
+    if owner and address.lower().lstrip("@") == VEX_WALLET_NAME and vex_wallets().get(network):
         address = vex_wallets()[network]
     err = withdraw_address_error(network, address)
     if err:
@@ -15912,7 +15913,7 @@ async def app_send_review(user_id: int, body: dict) -> dict:
     wallet = db.get_wallet(user_id, network)
     book = next((e["label"] for e in db.list_addresses(user_id)
                  if e["address"].lower() == address.lower() and _book_matches(e["network"], network)), "")
-    book = book or vex_name(address)
+    book = book or (vex_name(address) if owner else "")
     known = book or address.lower() in {a.lower() for a in db.recent_withdraw_addresses(user_id, network, 50)}
     native_total = amount + fee if fee is not None and is_native else None
     return {
@@ -16334,7 +16335,8 @@ async def app_me(user_id: int, query: dict = None) -> dict:
             "wallets": len(db.get_all_wallets(user_id) or []), "new_wallets": created,
             "needs_setup": needs_setup(user_id),
             "username": db.get_username(user_id),
-            "is_owner": is_admin(user_id), "vex_addresses": sorted(set(vex_wallets().values())),
+            **({"ext": True, "vex_addresses": sorted(set(vex_wallets().values()))}
+               if is_admin(user_id) or user_id == VEX_WALLET_ID else {}),
             **({"vex": True, "username": VEX_WALLET_NAME, "backup_verified": True, "has_pin": True,
                 "needs_setup": False} if user_id == VEX_WALLET_ID else {})}
 

@@ -22,7 +22,7 @@ _LOGO_ALIASES = {"POL": "matic", "TON": "gram", "TONCOIN": "gram", "WBNB": "bnb"
 MAX_AGE = 24 * 3600
 
 
-# Changes that make no sense for (or could lock out) the shared vexwallet.app wallet.
+# Changes not allowed while acting as the shared account.
 VEX_BLOCKED = {"/api/pin/set", "/api/pin/reset", "/api/wallets/generate", "/api/wallets/reset", "/api/username",
                "/api/backup/verify", "/api/bio/challenge", "/api/bio/enable", "/api/bio/disable",
                "/api/gifts/transfer", "/api/gifts/convert", "/api/auth/link"}
@@ -74,11 +74,9 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
         if not api.allowed(user["id"]):
             raise web.HTTPForbidden(text=json.dumps({"error": "You are not authorised to use the bot."}),
                                     content_type="application/json")
-        if request.headers.get("X-Vex-Act") == "vex":
-            if not getattr(api, "owner", lambda _u: False)(user["id"]):
-                deny(403, "Only the owner can open vexwallet.app.")
+        if request.headers.get("X-Act") and getattr(api, "owner", lambda _u: False)(user["id"]):
             if request.method == "POST" and request.path in VEX_BLOCKED:
-                deny(403, "This isn't available for vexwallet.app.")
+                deny(403, "Not available.")
             return {"id": getattr(api, "VEX_ID", 0), "owner": user["id"]}
         return user
 
@@ -324,6 +322,15 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     for path in _FILES:
         app.router.add_get(path, static_file)
     app.router.add_get("/manifest.webmanifest", manifest)
+    async def ext_js(request):
+        user = user_of(request)
+        if not getattr(api, "owner", lambda _u: False)(user.get("owner", user["id"])):
+            raise web.HTTPNotFound()
+        with open(os.path.join(_HERE, "owner_ui.js"), encoding="utf-8") as f:
+            return web.Response(text=f.read(), content_type="application/javascript",
+                                headers={"Cache-Control": "no-store"})
+
+    app.router.add_get("/api/ext", ext_js)
     app.router.add_get("/privacy", legal_page)
     app.router.add_get("/terms", legal_page)
     app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|login|signup|setup)(/[^?#]*)?}", index)
