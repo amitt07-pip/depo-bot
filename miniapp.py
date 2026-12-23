@@ -340,7 +340,8 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     for path, name in (("me", "me"), ("wallets", "wallets"), ("send/assets", "send_assets"),
                        ("addresses", "addresses"), ("swap/options", "swap_options"),
                        ("chart", "chart"), ("gifts", "gifts"), ("nfts", "nfts"),
-                       ("tx/status", "tx_status"), ("swap/status", "swap_status"), ("tokens", "tokens")):
+                       ("tx/status", "tx_status"), ("swap/status", "swap_status"), ("tokens", "tokens"),
+                       ("send/resolve", "send_resolve")):
         if hasattr(api, name):
             app.router.add_get(f"/api/{path}", jget(getattr(api, name)))
     for path, name in (("settings", "settings"), ("wallets/generate", "generate"), ("send/review", "send_review"),

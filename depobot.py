@@ -12566,7 +12566,7 @@ async def _process_withdraw_amount(update, context, chat_id: int, amount: str):
         text=f"{icon} *Withdraw {symbol}*\n\n"
         f"\U0001F4B0 *Amount:* `{amount} {symbol}`\n\n"
         f"\U0001F4DD *Step 2/3:* Enter the destination address:\n\n"
-        f"_Reply with the {info['name']} address_",
+        f"_Reply with the {info['name']} address or a Vex @username_",
         parse_mode="Markdown",
         reply_markup=withdraw_address_choices(context, update.effective_user.id, network)
     )
@@ -12652,6 +12652,20 @@ async def _process_withdraw_address(update, context, chat_id: int, address: str)
         except Exception:
             pass
 
+    resolved, to_name, uerr = resolve_vex_recipient(update.effective_user.id, network, address)
+    if uerr:
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=f"\u274c <b>Can't send to @{html.escape(to_name)}</b>\n\n{html.escape(uerr)}\n\n"
+            f"<i>Reply with another Vex @username or a {html.escape(info['name'])} address.</i>",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("\u274c Cancel", callback_data="cancel_withdraw")]])
+        )
+        context.user_data["withdraw_msg_id"] = msg.message_id
+        return WITHDRAW_ADDRESS
+    if resolved:
+        address = resolved
+
     if info["type"] == "evm":
         if not address.startswith("0x") or len(address) != 42:
             msg = await context.bot.send_message(
@@ -12709,6 +12723,7 @@ async def _process_withdraw_address(update, context, chat_id: int, address: str)
             return WITHDRAW_ADDRESS
 
     context.user_data["withdraw_address"] = address
+    context.user_data["withdraw_to_name"] = (address, to_name) if resolved else None
     context.user_data.pop("withdraw_memo", None)
     if info["type"] == "ton":
         return await _send_withdraw_memo_prompt(context, chat_id, address)
@@ -12766,7 +12781,7 @@ async def _send_withdraw_review(context, chat_id: int, user_id: int, token_addre
         f"\U0001F4B0 *Amount:* `{amount} {symbol}`\n"
         f"{value_line}"
         f"{fee_lines}"
-        f"\U0001F4CD *To:*\n`{address}`\n"
+        f"{_withdraw_to_lines(ud, address)}"
         f"{memo_line}"
         f"{'='*30}\n\n"
         f"\u26a0\ufe0f *Warning:* This action cannot be undone!\n"
@@ -12778,6 +12793,14 @@ async def _send_withdraw_review(context, chat_id: int, user_id: int, token_addre
     return WITHDRAW_CONFIRM
 
 
+def _withdraw_to_lines(ud, address: str) -> str:
+    """Review lines for the recipient: a Vex @username shows its looked-up address (first and last 5)."""
+    named = ud.get("withdraw_to_name")
+    if named and named[0] == address:
+        return f"\U0001F464 *To:* `@{named[1]}`\n\U0001F4CD *Address:* `{short5(address)}`\n"
+    return f"\U0001F4CD *To:*\n`{address}`\n"
+
+
 async def _send_withdraw_memo_prompt(context, chat_id: int, address: str, error: str = None):
     keyboard = [
         [ikb("No Memo - Skip", callback_data="wd_memo_skip", style="primary")],
@@ -12787,7 +12810,7 @@ async def _send_withdraw_memo_prompt(context, chat_id: int, address: str, error:
     msg = await context.bot.send_message(
         chat_id=chat_id,
         text=f"{head}\n\n"
-        f"*To:* `{format_address(address)}`\n"
+        f"{_withdraw_to_lines(context.user_data, address) if context.user_data.get('withdraw_to_name') else f'*To:* `{format_address(address)}`' + chr(10)}"
         f"*Max length:* `{TON_MEMO_MAX_BYTES} characters`\n\n"
         "_Exchanges need a memo or funds are lost. Reply with it, or tap No Memo._",
         parse_mode="Markdown",
@@ -16516,6 +16539,41 @@ def app_swap_notice(amount: str, src, dst, dest: str, provider: str, swap_id: st
     return "\n".join(lines)
 
 
+VEX_USER_RE = re.compile(r"^@?([A-Za-z][A-Za-z0-9_]{2,19})$")
+
+
+def short5(address) -> str:
+    a = str(address or "")
+    return a if len(a) <= 12 else f"{a[:5]}\u2026{a[-5:]}"
+
+
+def resolve_vex_recipient(user_id: int, network: str, text):
+    """(address, username, error) for a Vex @username typed as the recipient; (None, None, None) if it isn't one."""
+    m = VEX_USER_RE.match(str(text or "").strip())
+    if not m or network not in NETWORKS:
+        return None, None, None
+    name = m.group(1).lower()
+    target = db.user_by_username(name)
+    if target is None or target == VEX_WALLET_ID:
+        return None, name, f"No Vex user is called @{name}."
+    if target == user_id:
+        return None, name, "That's your own username."
+    wallet = db.get_wallet(target, network)
+    if not wallet:
+        return None, name, f"@{name} doesn't have a {NETWORKS[network]['name']} wallet yet."
+    return wallet["address"], name, None
+
+
+async def app_send_resolve(user_id: int, query: dict) -> dict:
+    network = str(query.get("network") or "").upper()
+    address, name, err = resolve_vex_recipient(user_id, network, query.get("to"))
+    if err:
+        return {"error": err}
+    if not address:
+        return {"error": "Enter a Vex @username."}
+    return {"username": name, "address": address, "short": short5(address)}
+
+
 def withdraw_address_error(network: str, address: str):
     kind = NETWORKS[network]["type"]
     if kind == "evm" and not (address.startswith("0x") and len(address) == 42):
@@ -16635,6 +16693,14 @@ async def app_send_review(user_id: int, body: dict) -> dict:
     owner = user_id in (ALLOWED_USER_ID, VEX_WALLET_ID)
     if owner and address.lower().lstrip("@") == VEX_WALLET_NAME and vex_wallets().get(network):
         address = vex_wallets()[network]
+    resolved, to_user, uerr = resolve_vex_recipient(user_id, network, address)
+    if uerr:
+        return {"error": uerr}
+    if resolved:
+        expected = str(body.get("expected_address") or "")
+        if expected and expected != resolved:
+            return {"error": f"@{to_user}'s address has changed. Go back and check it."}
+        address = resolved
     err = withdraw_address_error(network, address)
     if err:
         return {"error": err}
@@ -16681,12 +16747,14 @@ async def app_send_review(user_id: int, body: dict) -> dict:
                  if e["address"].lower() == address.lower() and _book_matches(e["network"], network)), "")
     book = book or (vex_name(address) if owner else "")
     known = book or address.lower() in {a.lower() for a in db.recent_withdraw_addresses(user_id, network, 50)}
+    book = book or (f"@{to_user}" if resolved else "")
     native_total = amount + fee if fee is not None and is_native else None
     return {
         "network": network, "network_name": info["name"], "token": token,
         "network_symbol": _mini_asset(info["symbol"]), "native": is_native,
         "from_address": wallet["address"] if wallet else "", "from_name": VEX_WALLET_NAME if user_id == VEX_WALLET_ID else db.get_username(user_id) or "",
-        "book_name": book, "first_time": not known, "eta": SEND_ETA.get(network, SEND_ETA.get(info["type"], "")),
+        "book_name": book, "first_time": not known, "to_username": to_user if resolved else "",
+        "address_short": short5(address), "eta": SEND_ETA.get(network, SEND_ETA.get(info["type"], "")),
         "price_usd": f"{price}" if price else None,
         "total_usd": (f"{amount * price + fee * native_price:.2f}" if price and fee is not None and native_price
                       else (f"{amount * price:.2f}" if price else None)),
@@ -17722,7 +17790,7 @@ for _name, _fn in {
     "bio_disable": app_bio_disable, "gifts": app_gifts, "gift_transfer": app_gift_transfer,
     "gift_convert": app_gift_convert, "gift_dir": gift_dir, "nfts": app_nfts, "nft_send": app_nft_send,
     "tx_status": app_tx_status,
-    "swap_status": app_swap_status,
+    "swap_status": app_swap_status, "send_resolve": app_send_resolve,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 

@@ -1949,6 +1949,12 @@ function addrIn(id) {
   const rule = o.net && ADDR_RULES[o.net], name = o.netName || NET_LABEL[o.net] || "";
   let state = "", text = "", icon = "info";
   if (!v) text = rule ? rule[1] : (o.hint || "Paste, scan or type an address");
+  else if (o.users && VXU.test(v)) {
+    const nm = v.replace(/^@/, "").toLowerCase(), r = o.resolved;
+    if (r && r.q === nm && r.address) { state = "ok"; icon = "user"; text = `<b>@${esc(nm)}</b> · sending to <span class="mono">${esc(short(r.address, 5, 5))}</span>`; }
+    else if (r && r.q === nm) { state = "bad"; icon = "warn"; text = esc(r.error); }
+    else { state = "look"; text = `<i class="spin"></i> Finding @${esc(nm)}…`; vxLookup(id, nm); }
+  }
   else if (rule && !rule[0].test(v)) {
     const other = addrNets(v).filter(n => n !== o.net).map(n => NET_LABEL[n]);
     state = "bad"; icon = "warn";
@@ -1967,9 +1973,24 @@ function addrIn(id) {
     if (o.memo && state !== "bad") text += ` · memo <b>${esc(o.memo.slice(0, 24))}</b> added`;
   }
   o.state = state;
-  document.getElementById(id + "_box").className = "adr " + (state === "unknown" ? "" : state);
-  const st = document.getElementById(id + "_st"); st.className = "astat " + (state === "unknown" ? "" : state); st.innerHTML = ic(icon) + `<span>${text}</span>`;
+  const cls = state === "unknown" || state === "look" ? "" : state;
+  document.getElementById(id + "_box").className = "adr " + cls;
+  const st = document.getElementById(id + "_st"); st.className = "astat " + cls; st.innerHTML = (state === "look" ? "" : ic(icon)) + `<span>${text}</span>`;
   if (o.oninput) o.oninput(v, state, o.memo);
+}
+const VXU = /^@?[A-Za-z][A-Za-z0-9_]{2,19}$/;
+let VXL = 0;
+function vxLookup(id, nm) {
+  const o = ADR[id], my = ++VXL;
+  clearTimeout(o._t);
+  o._t = setTimeout(async () => {
+    let r;
+    try { r = {...(await api(`/api/send/resolve?network=${encodeURIComponent(o.net)}&to=${encodeURIComponent(nm)}`, true)), q: nm}; }
+    catch (e) { r = {error: e.message, q: nm}; }
+    if (my !== VXL || ADR[id] !== o) return;
+    o.resolved = r;
+    if (document.getElementById(id)) addrIn(id);
+  }, 350);
 }
 async function addrContext(id, net) {
   try {
@@ -2005,10 +2026,10 @@ function assetCard(a) {
   return `<div class="ascard">${logo(a.symbol, a.native ? null : a.network_symbol, a.custom ? a.logo : undefined)}<div class="grow"><div class="name">${esc(a.symbol)} <span class="tag">${esc(a.network_name)}</span></div>
     <div class="sub">Balance ${fmtAmt(a.balance)} ${esc(a.symbol)}</div></div><div class="right"><div class="amt">${money(a.value)}</div><div class="val">${a.usd_price && Number(a.usd_price) ? "1 " + esc(a.symbol) + " ≈ $" + Number(a.usd_price).toLocaleString("en-US", {maximumFractionDigits: 6}) : ""}</div></div></div>`;
 }
-function rcpCard(addr, name) {
-  const n = name || "", ch = (n || "?").slice(0, 1);
+function rcpCard(addr, name, cut) {
+  const n = name || "", ch = (n.replace(/^@/, "") || "?").slice(0, 1).toUpperCase();
   return `<div class="rcp"><div class="av" style="background:${n ? avColor(n) : "var(--card3)"}">${n ? esc(ch) : ic("user")}</div>
-    <div class="grow"><b>${n ? esc(n) : "Recipient"}</b><div class="mono">${esc(short(addr, 8, 8))}</div></div>
+    <div class="grow"><b>${n ? esc(n) : "Recipient"}</b><div class="mono">${esc(short(addr, cut || 8, cut || 8))}</div></div>
     <button class="cpy" aria-label="Copy address" onclick="copyText(${esc(JSON.stringify(addr))}, 'Address copied')">${ic("copy")}</button></div>`;
 }
 function avColor(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 55% 45%)`; }
@@ -2050,9 +2071,10 @@ async function send() {
 
   if (st === "address") {
     view.innerHTML = page(`Send ${a.symbol}`, () => { sendReset(); send(); }, `${stepper(1)}${assetCard(a)}
-      <div class="label">Recipient address</div>
+      <div class="label">Recipient address or Vex username</div>
       ${addrBox({id: "saddr", label: "Recipient", net: a.network, netName: a.network_name, netSym: a.network_symbol, value: S.address || "",
-        oninput: (v, st) => { const b = document.getElementById("sgo1"); if (b) b.disabled = !v || st === "bad"; document.getElementById("serr").textContent = ""; }})}
+        users: true, placeholder: "Paste an address or type a Vex @username",
+        oninput: (v, st) => { const b = document.getElementById("sgo1"); if (b) b.disabled = !v || st === "bad" || st === "look"; document.getElementById("serr").textContent = ""; }})}
       ${a.memo ? `<div class="note">${ic("info")}<span>Sending to an exchange? Add the memo / comment on the next step, or the exchange may not credit you.</span></div>` : ""}
       <div class="err" id="serr"></div><button class="btn full" id="sgo1" onclick="sendAddr()" disabled>Continue</button>
       <div id="sbook"></div>`);
@@ -2060,7 +2082,7 @@ async function send() {
     const book = await addrContext("saddr", a.network);
     if (book && S.step === "address" && tab === "send") {
       const {saved, recent} = addrPicks(book), el = document.getElementById("sbook");
-      window._apick = p => { haptic(); S.address = p.address; S.step = "amount"; send(); };
+      window._apick = p => { haptic(); S.address = p.address; S.toUser = null; S.step = "amount"; send(); };
       window._aitems = saved.concat(recent);
       const rows = list => list.map(p => `<button class="item apick" onclick="_apick(_aitems[${window._aitems.indexOf(p)}])">${pickRow(p)}</button>`).join("");
       if (el) el.innerHTML = (saved.length ? `<div class="section"><span>Address book</span><span>${saved.length}</span></div><div class="list">${rows(saved)}</div>` : "") +
@@ -2080,7 +2102,7 @@ async function send() {
         <div class="af"><span id="shint"></span><span>Available <b>${fmtAmt(a.balance)} ${esc(a.symbol)}</b></span></div>
         <div class="pcts">${[25, 50, 75].map(p => `<button onclick="sendPct(${p})">${p}%</button>`).join("")}<button onclick="sendMax()">100%</button></div></div>
       ${a.memo ? `<div class="label">Memo / comment <span style="color:var(--dim)">· optional, exchanges need it</span></div><input class="field" id="smemo" placeholder="e.g. 104839201" value="${esc(S.memo || "")}">` : ""}
-      <div class="label">To</div>${rcpCard(S.address, known && known.label)}
+      <div class="label">To</div>${S.toUser ? rcpCard(S.toUser.address, "@" + S.toUser.username, 5) : rcpCard(S.address, known && known.label)}
       <div class="err" id="serr"></div><button class="btn full" id="srev" onclick="sendReview()">Continue</button>`);
     sendHint();
     return;
@@ -2098,7 +2120,7 @@ async function send() {
         <div class="hint">${r.value_usd ? "≈ $" + esc(r.value_usd) : ""}</div></div>
       <div class="kvbox">
         ${kv("From", `<span class="kvs"><b>${r.from_name ? "@" + esc(r.from_name) : "Main wallet"}</b><small class="mono">${esc(short(r.from_address, 6, 6))}</small></span>`)}
-        ${kv("To", `<span class="kvs">${r.book_name ? `<b>${esc(r.book_name)}</b>` : ""}<small class="mono addrfull">${esc(r.address)}</small></span><button class="cpy" aria-label="Copy" onclick="copyText(S.review.address, 'Address copied')">${ic("copy")}</button>`)}
+        ${kv("To", `<span class="kvs">${r.book_name ? `<b>${esc(r.book_name)}</b>` : ""}${r.to_username ? `<small class="mono">${esc(short(r.address, 5, 5))}</small>` : `<small class="mono addrfull">${esc(r.address)}</small>`}</span><button class="cpy" aria-label="Copy" onclick="copyText(S.review.address, 'Address copied')">${ic("copy")}</button>`)}
         ${kv("Network", netChip(r.network_symbol, r.network_name))}
         ${kv("Memo", r.memo ? `<code>${esc(r.memo)}</code>` : "")}</div>
       <div class="section"><span>Fee details</span></div>
@@ -2146,7 +2168,7 @@ function receiptBody() {
     ${timeline(r.network_name, r.iso, x)}
     <div class="kvbox">${kv("Date", esc(r.time || fullTime(r.iso)))}${kv("Status", `<span class="st-pill ${k === "ok" ? "st-ok" : k === "bad" ? "st-bad" : "st-wait"}">${lbl}</span>`)}
       ${kv("From", `<span class="kvs"><b>${r.from_name ? "@" + esc(r.from_name) : "Main wallet"}</b><small class="mono">${esc(short(r.from_address))}</small></span>`)}
-      ${kv("To", `<span class="kvs">${r.book_name ? `<b>${esc(r.book_name)}</b>` : ""}<small class="mono">${esc(short(r.address, 8, 8))}</small></span>${cp(r.address, "Address copied")}`)}
+      ${kv("To", `<span class="kvs">${r.book_name ? `<b>${esc(r.book_name)}</b>` : ""}<small class="mono">${esc(r.to_username ? short(r.address, 5, 5) : short(r.address, 8, 8))}</small></span>${cp(r.address, "Address copied")}`)}
       ${kv("Network", netChip(r.network_symbol, r.network_name))}${kv("Memo", r.memo ? `<code>${esc(r.memo)}</code>` : "")}
       ${kv(x.fee ? "Network fee" : "Network fee (est.)", fee)}
       ${kv("Confirmations", x.state === "confirmed" ? `${(x.confirmations || 1).toLocaleString()}${x.required > 1 ? " / " + x.required : ""}` : "")}${kv("Block", x.block ? "#" + Number(x.block).toLocaleString() : "")}
@@ -2229,12 +2251,15 @@ function sendAddr() {
   const v = document.getElementById("saddr").value.trim(), o = ADR.saddr || {};
   if (!v) { document.getElementById("serr").textContent = "Enter an address."; return; }
   if (o.state === "bad") { document.getElementById("serr").textContent = "Check the address — it doesn't match " + S.asset.network_name + "."; return; }
+  if (o.state === "look") { document.getElementById("serr").textContent = "Still finding that user…"; return; }
   if (o.memo && S.asset.memo) S.memo = o.memo;
-  S.address = v; S.step = "amount"; send();
+  const u = o.users && VXU.test(v) && o.resolved && o.resolved.address ? o.resolved : null;
+  S.toUser = u; S.address = u ? "@" + u.username : v; S.step = "amount"; send();
 }
 function sendBody() {
   const a = S.asset;
-  return {network: a.network, token: a.token, address: S.address, amount: S.amount, memo: S.memo || ""};
+  return {network: a.network, token: a.token, address: S.address, amount: S.amount, memo: S.memo || "",
+    expected_address: S.toUser ? S.toUser.address : ""};
 }
 async function sendReview() {
   let v = document.getElementById("samt").value.trim();
