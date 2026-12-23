@@ -2871,7 +2871,7 @@ async function submitQuiz() {
 
 let NAVSEQ = 0;
 const NAV_MSG = {balances: "Fetching your balances…", send: "Fetching your balances…", swap: "Finding the best rates…",
-  deposit: "Loading your addresses…", history: "Loading your activity…", more: "Opening settings…"};
+  deposit: "Loading your addresses…", history: "Loading your activity…"};
 function navLoad(msg) {
   if (document.getElementById("boot")) return;
   const my = ++NAVSEQ, t0 = Date.now();
