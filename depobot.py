@@ -274,6 +274,30 @@ NETWORK_TOKEN_ICON = {
     "TON": "TON",
 }
 
+# Vex's own custom emoji pack (made with /emojipack); its ids replace the third-party token icons.
+EMOJI_PACK_FILE = os.getenv("EMOJI_PACK_FILE") or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                 "emoji_pack.json")
+EMOJI_PACK_ICONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "tokens")
+_PACK_ALIASES = {"MATIC": ("POL",), "WETH": (), "GRAM": ("TON",)}
+
+
+def load_emoji_pack() -> dict:
+    try:
+        with open(EMOJI_PACK_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    ids = {str(k).upper(): str(v) for k, v in (data.get("tokens") or {}).items() if v}
+    for sym, alts in _PACK_ALIASES.items():
+        for alt in alts:
+            if sym in ids and (alt not in ids or sym == "GRAM"):
+                ids[alt] = ids[sym]
+    TOKEN_EMOJI.update(ids)
+    return data
+
+
+EMOJI_PACK = load_emoji_pack()
+
 # Tracks owner /send reply-prompt messages so we can forward replies.
 REPLY_PROMPTS = {}
 
@@ -418,11 +442,15 @@ def _install_markdown_to_html_bridge():
         orig = getattr(Bot, method_name)
 
         async def wrapper(self, *args, **kwargs):
+            value = kwargs.get(text_kw)
             if kwargs.get("parse_mode") == "Markdown":
-                value = kwargs.get(text_kw)
                 if isinstance(value, str):
                     kwargs[text_kw] = tg_html(value)
                     kwargs["parse_mode"] = "HTML"
+            elif (kwargs.get("parse_mode") is None and isinstance(value, str) and not kwargs.get("entities")
+                  and not kwargs.get("caption_entities") and any(ch in value for ch in _EMOJI_TO_ID)):
+                kwargs[text_kw] = _emojify(html.escape(value, quote=False))
+                kwargs["parse_mode"] = "HTML"
             return await orig(self, *args, **kwargs)
 
         wrapper.__name__ = getattr(orig, "__name__", method_name)
@@ -431,6 +459,8 @@ def _install_markdown_to_html_bridge():
 
     _wrap("send_message", "text")
     _wrap("send_photo", "caption")
+    _wrap("send_animation", "caption")
+    _wrap("send_document", "caption")
     _wrap("edit_message_text", "text")
     _wrap("edit_message_caption", "caption")
 
@@ -546,9 +576,17 @@ def style_keyboard(markup):
         new_row = []
         for btn in row:
             style = None if btn.style else auto_button_style(btn.text, btn.callback_data)
-            if style:
+            icon = None
+            if _IKB_SUPPORTS_ICON and not btn.icon_custom_emoji_id and not btn.pay and not btn.callback_game:
+                eid, _fallback, label = auto_button_icon(btn.text)
+                if eid and label.strip():
+                    icon = (eid, label.strip())
+            if style or icon:
                 data = btn.to_dict()
-                data["style"] = style
+                if style:
+                    data["style"] = style
+                if icon:
+                    data["icon_custom_emoji_id"], data["text"] = icon
                 btn = InlineKeyboardButton.de_json(data, None)
                 changed = True
             new_row.append(btn)
@@ -2474,7 +2512,7 @@ def detect_network_from_text(text: str):
 
 def get_available_networks_for_token(token: str):
     """Get list of networks that support a given token."""
-    token_info = TOKENS.get(token)
+    token_info = TOKENS.get(token) or custom_token(token)
     if not token_info:
         return []
     return list(token_info.get("networks", {}).keys())
@@ -3046,6 +3084,13 @@ class WalletDatabase:
         cursor.execute(
             "CREATE TABLE IF NOT EXISTS phrase_messages (user_id INTEGER NOT NULL, message_id INTEGER NOT NULL, "
             "PRIMARY KEY (user_id, message_id))"
+        )
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS user_tokens (user_id INTEGER NOT NULL, network TEXT NOT NULL, "
+            "token_key TEXT NOT NULL, contract TEXT NOT NULL DEFAULT '', symbol TEXT NOT NULL DEFAULT '', "
+            "name TEXT NOT NULL DEFAULT '', decimals INTEGER NOT NULL DEFAULT 0, logo TEXT NOT NULL DEFAULT '', "
+            "hidden INTEGER NOT NULL DEFAULT 0, added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+            "PRIMARY KEY (user_id, network, token_key))"
         )
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS transactions (
@@ -3708,6 +3753,68 @@ class WalletDatabase:
         finally:
             conn.close()
         return ids
+
+    _UT_COLS = "user_id, network, token_key, contract, symbol, name, decimals, logo, hidden"
+
+    def _ut_row(self, r) -> dict:
+        return dict(zip([c.strip() for c in self._UT_COLS.split(",")], r))
+
+    def list_user_tokens(self, user_id: int) -> list:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            rows = conn.execute(f"SELECT {self._UT_COLS} FROM user_tokens WHERE user_id = ? ORDER BY added_at",
+                                (user_id,)).fetchall()
+        finally:
+            conn.close()
+        return [self._ut_row(r) for r in rows]
+
+    def get_user_token(self, user_id: int, network: str, key: str):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            r = conn.execute(f"SELECT {self._UT_COLS} FROM user_tokens WHERE user_id = ? AND network = ? "
+                             "AND token_key = ?", (user_id, network, key)).fetchone()
+        finally:
+            conn.close()
+        return self._ut_row(r) if r else None
+
+    def custom_token_meta(self, key: str):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            r = conn.execute(f"SELECT {self._UT_COLS} FROM user_tokens WHERE token_key = ? LIMIT 1",
+                             (key,)).fetchone()
+        finally:
+            conn.close()
+        return self._ut_row(r) if r else None
+
+    def count_custom_tokens(self, user_id: int) -> int:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            return conn.execute("SELECT COUNT(*) FROM user_tokens WHERE user_id = ? AND token_key LIKE 'c:%'",
+                                (user_id,)).fetchone()[0]
+        finally:
+            conn.close()
+
+    def save_user_token(self, user_id: int, network: str, key: str, contract: str = "", symbol: str = "",
+                        name: str = "", decimals: int = 0, logo: str = "", hidden: int = 0):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(
+                "INSERT INTO user_tokens (user_id, network, token_key, contract, symbol, name, decimals, logo, hidden) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, network, token_key) "
+                "DO UPDATE SET hidden = excluded.hidden",
+                (user_id, network, key, contract, symbol, name, int(decimals), logo, int(hidden)))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def delete_user_token(self, user_id: int, network: str, key: str):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("DELETE FROM user_tokens WHERE user_id = ? AND network = ? AND token_key = ?",
+                         (user_id, network, key))
+            conn.commit()
+        finally:
+            conn.close()
 
     ADDRESS_BOOK_LIMIT = 20
 
@@ -4753,7 +4860,9 @@ class BalanceChecker:
 
     @staticmethod
     async def get_tron_token_balance(address: str, token_address: str) -> dict:
-        meta = lookup_token_by_address("TRON", token_address) or {"symbol": "TOKEN", "decimals": 6}
+        meta = lookup_token_by_address("TRON", token_address) or next(
+            ({"symbol": t["symbol"], "decimals": t["networks"]["TRON"]["decimals"]} for t in CUSTOM_TOKENS.values()
+             if t["networks"].get("TRON", {}).get("address") == token_address), {"symbol": "TOKEN", "decimals": 6})
         symbol, decimals = meta["symbol"], meta["decimals"]
         try:
             raw = await tron_trc20_balance(address, token_address)
@@ -4768,13 +4877,14 @@ class BalanceChecker:
         network: str,
         address: str
     ) -> dict:
-        token = token.upper()
+        custom = custom_token(token)
+        token = token if custom else token.upper()
         network = network.upper()
 
-        if token not in TOKENS:
+        if token not in TOKENS and not custom:
             return {"error": f"Unsupported token: {token}"}
 
-        token_info = TOKENS[token]
+        token_info = custom or TOKENS[token]
         if network not in token_info["networks"]:
             return {"error": f"{token} not available on {network}"}
 
@@ -6721,6 +6831,79 @@ async def vexwallet_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                     reply_markup=app_button_markup(f"Open {VEX_WALLET_NAME}", "/?xa=1"))
 
 
+def _emoji_pack_symbols() -> list:
+    try:
+        return sorted(f[:-4].upper() for f in os.listdir(EMOJI_PACK_ICONS)
+                      if f.endswith(".png") and f != "ton.png")
+    except OSError:
+        return []
+
+
+def _emoji_png(symbol: str) -> bytes:
+    """100x100 transparent PNG of a token logo (Telegram's custom emoji size)."""
+    from PIL import Image
+    im = Image.open(os.path.join(EMOJI_PACK_ICONS, symbol.lower() + ".png")).convert("RGBA")
+    im.thumbnail((100, 100), Image.LANCZOS)
+    canvas = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    canvas.paste(im, ((100 - im.width) // 2, (100 - im.height) // 2), im)
+    buf = io.BytesIO()
+    canvas.save(buf, "PNG")
+    return buf.getvalue()
+
+
+async def build_emoji_pack(bot, owner_id: int) -> dict:
+    """Create (or top up) Vex's custom emoji set and switch the token icons to it."""
+    from telegram import InputSticker
+    from telegram.error import BadRequest
+    global EMOJI_PACK
+    name = f"vex_tokens_by_{bot.username}"
+    symbols = _emoji_pack_symbols()
+    order = [s for s in (EMOJI_PACK.get("order") or []) if s in symbols] if EMOJI_PACK.get("set") == name else []
+    try:
+        existing = await bot.get_sticker_set(name)
+    except BadRequest:
+        existing = None
+    if existing and not order:
+        order = symbols[:len(existing.stickers)]
+
+    def sticker(sym):
+        return InputSticker(_emoji_png(sym), ["💵" if sym in ("USDT", "USDC", "DAI", "FDUSD") else "🪙"],
+                            format="static", keywords=[sym.lower()])
+    if existing is None:
+        order = symbols[:50]
+        await bot.create_new_sticker_set(owner_id, name, "Vex Wallet", [sticker(s) for s in order],
+                                         sticker_type="custom_emoji")
+    for sym in symbols:
+        if sym not in order:
+            await bot.add_sticker_to_set(owner_id, name, sticker(sym))
+            order.append(sym)
+    stickers = (await bot.get_sticker_set(name)).stickers
+    ids = {sym: st.custom_emoji_id for sym, st in zip(order, stickers) if st.custom_emoji_id}
+    EMOJI_PACK = {"set": name, "order": order, "tokens": ids}
+    with open(EMOJI_PACK_FILE, "w") as f:
+        json.dump(EMOJI_PACK, f, indent=1)
+    load_emoji_pack()
+    return EMOJI_PACK
+
+
+async def emojipack_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Owner only: make Vex's own custom emoji pack from the token logos and use it everywhere."""
+    if not update.message or not is_admin(update.effective_user.id):
+        return
+    note = await update.message.reply_text("Making the Vex emoji pack…")
+    try:
+        pack = await build_emoji_pack(context.bot, update.effective_user.id)
+    except Exception as e:
+        logger.warning(f"Emoji pack failed: {e}")
+        await note.edit_text(f"Couldn't make the emoji pack: {html.escape(str(e))}", parse_mode="HTML")
+        return
+    preview = " ".join(ce(eid, "🪙") for eid in list(pack["tokens"].values())[:20])
+    await note.edit_text(
+        f"<b>Vex emoji pack ready</b> · {len(pack['tokens'])} token icons\n{preview}\n\n"
+        f"The bot now uses these icons for every coin. Add the pack: https://t.me/addemoji/{pack['set']}",
+        parse_mode="HTML")
+
+
 async def vexsign_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Owner only: sign a message with a vexwallet.app EVM address (Etherscan / BscScan ownership check)."""
     if not update.message or not is_admin(update.effective_user.id):
@@ -8582,7 +8765,7 @@ async def _live_wallet_balance(network: str, address: str, token, is_token: bool
 async def get_withdrawable_balance(user_id: int, network: str, token: str = None,
                                    fresh: bool = False) -> Decimal:
     """On-chain balance of the user's wallet on ``network`` (falls back to the ledger)."""
-    token_net = TOKENS.get(token, {}).get("networks", {}).get(network, {}) if token else {}
+    token_net = token_info(token).get("networks", {}).get(network, {}) if token else {}
     is_token = bool(token) and not token_net.get("native")
     ledger_asset = get_ledger_asset(network, token if is_token else None)
     wallet = db.get_wallet(user_id, network)
@@ -15119,6 +15302,8 @@ MINI_PINNED_NETWORKS = ("BSC", "BTC", "TRON", "POLYGON", "SOLANA", "LTC", "TON")
 
 
 def _mini_asset(asset) -> str:
+    if str(asset or "").startswith("c:"):
+        return (custom_token(asset) or {}).get("symbol") or "TOKEN"
     return "GRAM" if str(asset or "").upper() in ("TON", "TONCOIN") else str(asset or "")
 
 
@@ -15165,6 +15350,538 @@ def _mini_history(user_id: int, limit: int = 60) -> dict:
         conn.close()
     items.sort(key=lambda i: i["ts"], reverse=True)
     return {"items": items[:limit]}
+
+
+# ---------------------------------------------------------------- Custom tokens (added by the user)
+CUSTOM_TOKEN_CHAINS = {"ETH": "ethereum", "BSC": "bsc", "OPBNB": "opbnb", "POLYGON": "polygon",
+                       "SOLANA": "solana", "TRON": "tron"}
+_TW_CHAINS = {"ETH": "ethereum", "BSC": "smartchain", "POLYGON": "polygon", "SOLANA": "solana", "TRON": "tron"}
+CUSTOM_TOKEN_LIMIT = 50
+CUSTOM_TOKENS = {}
+_DEX_CACHE = {}
+_CT_BALANCES = {}
+DEX_TTL = 120
+CT_BALANCE_TTL = 30
+_EVM_RX = re.compile(r"0x[0-9a-fA-F]{40}")
+_TRON_RX = re.compile(r"T[1-9A-HJ-NP-Za-km-z]{33}")
+_SOL_RX = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
+
+
+def custom_key(network: str, contract: str) -> str:
+    c = contract.lower() if NETWORKS[network]["type"] == "evm" else contract
+    return f"c:{network}:{c}"
+
+
+def _register_custom(row: dict) -> dict:
+    entry = {"name": row["name"] or row["symbol"], "symbol": row["symbol"], "custom": True,
+             "logo": row.get("logo") or "",
+             "networks": {row["network"]: {"address": row["contract"], "decimals": int(row["decimals"])}}}
+    CUSTOM_TOKENS[row["token_key"]] = entry
+    return entry
+
+
+def custom_token(key):
+    """TOKENS-style entry for a user-added token key (c:NETWORK:contract), else None."""
+    if not isinstance(key, str) or not key.startswith("c:"):
+        return None
+    hit = CUSTOM_TOKENS.get(key)
+    if hit is None:
+        row = db.custom_token_meta(key)
+        hit = _register_custom(row) if row else None
+    return hit
+
+
+def token_info(token) -> dict:
+    if not token:
+        return {}
+    return TOKENS.get(token) or custom_token(token) or {}
+
+
+def contract_address_networks(text: str) -> list:
+    """Networks a pasted contract / mint address could be on."""
+    t = text.strip()
+    if _EVM_RX.fullmatch(t):
+        return [n for n in CUSTOM_TOKEN_CHAINS if NETWORKS.get(n, {}).get("type") == "evm"]
+    if _TRON_RX.fullmatch(t):
+        return ["TRON"]
+    if _SOL_RX.fullmatch(t) and not t.startswith("0x"):
+        return ["SOLANA"]
+    return []
+
+
+def token_logo_fallback(network: str, contract: str) -> str:
+    chain = _TW_CHAINS.get(network)
+    if not chain:
+        return ""
+    if NETWORKS[network]["type"] == "evm":
+        try:
+            contract = Web3.to_checksum_address(contract)
+        except Exception:
+            return ""
+    return f"https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/{chain}/assets/{contract}/logo.png"
+
+
+def _clean_symbol(text) -> str:
+    return re.sub(r"[^A-Za-z0-9.$+_\-\u20ae]", "", str(text or ""))[:12]
+
+
+def _clean_name(text) -> str:
+    return re.sub(r"[\x00-\x1f<>`*_\[\]]", "", str(text or "")).strip()[:40]
+
+
+def _abi_string(hexdata) -> str:
+    try:
+        b = bytes.fromhex(str(hexdata or "")[2:] if str(hexdata or "").startswith("0x") else str(hexdata or ""))
+    except ValueError:
+        return ""
+    if len(b) >= 64:
+        off = int.from_bytes(b[:32], "big")
+        if off + 32 <= len(b):
+            ln = int.from_bytes(b[off:off + 32], "big")
+            if ln <= 256 and off + 32 + ln <= len(b):
+                return b[off + 32:off + 32 + ln].decode("utf-8", "ignore").strip("\x00 ")
+    return b[:32].rstrip(b"\x00").decode("utf-8", "ignore").strip()
+
+
+async def evm_token_meta(network: str, contract: str):
+    """{symbol, name, decimals} read from an ERC-20 contract; None if it isn't one; raises if no RPC answers."""
+    info = NETWORKS[network]
+    batch = [{"jsonrpc": "2.0", "id": i, "method": "eth_call", "params": [{"to": contract, "data": d}, "latest"]}
+             for i, d in enumerate(("0x95d89b41", "0x06fdde03", "0x313ce567"))]
+    last = "no RPC answered"
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
+        for url in [info.get("rpc")] + info.get("rpc_fallbacks", []):
+            if not url:
+                continue
+            try:
+                async with session.post(url, json=batch) as resp:
+                    data = await resp.json(content_type=None)
+            except Exception as e:
+                last = str(e)
+                continue
+            if not isinstance(data, list):
+                last = str(data)[:120]
+                continue
+            res = {item.get("id"): item.get("result") for item in data if isinstance(item, dict)}
+            dec = res.get(2)
+            if not dec or dec == "0x":
+                return None
+            try:
+                decimals = int(dec, 16)
+            except ValueError:
+                return None
+            if decimals > 36:
+                return None
+            return {"symbol": _abi_string(res.get(0)), "name": _abi_string(res.get(1)), "decimals": decimals}
+    raise RuntimeError(last)
+
+
+async def tron_token_meta(contract: str):
+    async def call(sel):
+        data = await tron_wallet_call("triggerconstantcontract", {
+            "owner_address": contract, "contract_address": contract,
+            "function_selector": sel, "parameter": "", "visible": True})
+        out = (data.get("constant_result") or [None])[0]
+        return out if data.get("result", {}).get("result") and out else None
+    sym, name, dec = await asyncio.gather(call("symbol()"), call("name()"), call("decimals()"))
+    if not dec:
+        return None
+    decimals = int(dec, 16)
+    if decimals > 36:
+        return None
+    return {"symbol": _abi_string(sym), "name": _abi_string(name), "decimals": decimals}
+
+
+async def _jupiter_lookup(query: str) -> list:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
+        async with session.get("https://lite-api.jup.ag/tokens/v2/search", params={"query": query}) as resp:
+            data = await resp.json(content_type=None)
+    return data if isinstance(data, list) else []
+
+
+async def solana_token_meta(mint: str):
+    try:
+        for item in await _jupiter_lookup(mint):
+            if item.get("id") == mint and item.get("decimals") is not None:
+                return {"symbol": item.get("symbol") or "", "name": item.get("name") or "",
+                        "decimals": int(item["decimals"]), "logo": item.get("icon") or "",
+                        "verified": bool(item.get("isVerified"))}
+    except Exception as e:
+        logger.debug(f"Jupiter lookup failed for {mint}: {e}")
+    data = await solana_rpc("getAccountInfo", [mint, {"encoding": "jsonParsed"}])
+    if "result" not in data:
+        raise RuntimeError(solana_error_text(data))
+    parsed = ((data["result"] or {}).get("value") or {}).get("data") or {}
+    parsed = parsed.get("parsed") if isinstance(parsed, dict) else None
+    if not parsed or parsed.get("type") != "mint":
+        return None
+    return {"symbol": "", "name": "", "decimals": int(parsed["info"]["decimals"])}
+
+
+async def token_meta(network: str, contract: str):
+    kind = NETWORKS[network]["type"]
+    if kind == "evm":
+        return await evm_token_meta(network, contract)
+    if kind == "tron":
+        return await tron_token_meta(contract)
+    if kind == "solana":
+        return await solana_token_meta(contract)
+    return None
+
+
+def _same_contract(network: str, a: str, b: str) -> bool:
+    return a.lower() == b.lower() if NETWORKS[network]["type"] == "evm" else a == b
+
+
+async def dex_tokens(network: str, contracts: list) -> dict:
+    """{contract: {price, change, logo, liquidity, symbol, name}} from DexScreener (USD, cached)."""
+    chain = CUSTOM_TOKEN_CHAINS.get(network)
+    now, out, missing = time.time(), {}, []
+    for c in dict.fromkeys(contracts):
+        hit = _DEX_CACHE.get((network, c.lower()))
+        if hit and now - hit[0] < DEX_TTL:
+            out[c] = hit[1]
+        else:
+            missing.append(c)
+    for i in range(0, len(missing) if chain else 0, 30):
+        part = missing[i:i + 30]
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6)) as session:
+                async with session.get(f"https://api.dexscreener.com/tokens/v1/{chain}/{','.join(part)}") as resp:
+                    pairs = await resp.json(content_type=None) if resp.status == 200 else []
+        except Exception as e:
+            logger.debug(f"DexScreener lookup failed on {network}: {e}")
+            for c in part:
+                hit = _DEX_CACHE.get((network, c.lower()))
+                if hit:
+                    out[c] = hit[1]
+            continue
+        for c in part:
+            best = None
+            for p in pairs if isinstance(pairs, list) else []:
+                base = p.get("baseToken") or {}
+                if not _same_contract(network, str(base.get("address") or ""), c):
+                    continue
+                liq = float((p.get("liquidity") or {}).get("usd") or 0)
+                if best is None or liq > best["liquidity"]:
+                    try:
+                        price = Decimal(str(p.get("priceUsd"))) if p.get("priceUsd") else None
+                    except Exception:
+                        price = None
+                    best = {"price": price, "change": (p.get("priceChange") or {}).get("h24"),
+                            "logo": (p.get("info") or {}).get("imageUrl") or "", "liquidity": liq,
+                            "symbol": base.get("symbol") or "", "name": base.get("name") or ""}
+            info = best or {"price": None, "change": None, "logo": "", "liquidity": 0, "symbol": "", "name": ""}
+            _DEX_CACHE[(network, c.lower())] = (now, info)
+            out[c] = info
+    return out
+
+
+async def dex_search(query: str) -> list:
+    """Tokens on Vex's networks matching a name or symbol, most liquid first."""
+    chains = {v: k for k, v in CUSTOM_TOKEN_CHAINS.items() if k in NETWORKS}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6)) as session:
+            async with session.get("https://api.dexscreener.com/latest/dex/search", params={"q": query}) as resp:
+                data = await resp.json(content_type=None) if resp.status == 200 else {}
+    except Exception as e:
+        logger.debug(f"DexScreener search failed: {e}")
+        return []
+    seen, out = {}, []
+    for p in (data or {}).get("pairs") or []:
+        net = chains.get(p.get("chainId"))
+        base = p.get("baseToken") or {}
+        addr = str(base.get("address") or "")
+        if not net or not addr:
+            continue
+        liq = float((p.get("liquidity") or {}).get("usd") or 0)
+        k = (net, addr.lower())
+        if k in seen and seen[k]["liquidity"] >= liq:
+            continue
+        try:
+            price = Decimal(str(p.get("priceUsd"))) if p.get("priceUsd") else None
+        except Exception:
+            price = None
+        seen[k] = {"network": net, "contract": addr, "symbol": base.get("symbol") or "", "name": base.get("name") or "",
+                   "price": price, "change": (p.get("priceChange") or {}).get("h24"),
+                   "logo": (p.get("info") or {}).get("imageUrl") or "", "liquidity": liq}
+    out = sorted(seen.values(), key=lambda x: x["liquidity"], reverse=True)
+    return [x for x in out if x["liquidity"] >= 1000][:20]
+
+
+async def _evm_contract_balances(network: str, address: str, contracts: list) -> dict:
+    info = NETWORKS[network]
+    owner = address.lower().replace("0x", "").rjust(64, "0")
+    batch = [{"jsonrpc": "2.0", "id": i, "method": "eth_call",
+              "params": [{"to": c, "data": "0x70a08231" + owner}, "latest"]} for i, c in enumerate(contracts)]
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
+        for url in [info.get("rpc")] + info.get("rpc_fallbacks", []):
+            if not url:
+                continue
+            try:
+                async with session.post(url, json=batch) as resp:
+                    data = await resp.json(content_type=None)
+            except Exception:
+                continue
+            if not isinstance(data, list):
+                continue
+            out = {}
+            for item in data:
+                if not isinstance(item, dict) or not isinstance(item.get("id"), int) or item["id"] >= len(contracts):
+                    continue
+                res = item.get("result")
+                if res is None:
+                    continue
+                out[contracts[item["id"]]] = int(res, 16) if res not in ("0x", "") else 0
+            if out:
+                return out
+    return {}
+
+
+async def _custom_raw_balances(network: str, address: str, contracts: list) -> dict:
+    kind = NETWORKS[network]["type"]
+    if kind == "evm":
+        return await _evm_contract_balances(network, address, contracts)
+    if kind == "tron":
+        res = await asyncio.gather(*(tron_trc20_balance(address, c) for c in contracts), return_exceptions=True)
+        return {c: r for c, r in zip(contracts, res) if not isinstance(r, Exception)}
+    if kind == "solana":
+        held = await solana_token_accounts(address)
+        if "error" in held:
+            return {}
+        by_mint = {}
+        for acct in held["accounts"]:
+            by_mint[acct["mint"]] = by_mint.get(acct["mint"], 0) + acct["amount"]
+        return {c: by_mint.get(c, 0) for c in contracts}
+    return {}
+
+
+async def custom_token_balances(user_id: int, rows: list, quick: bool = False) -> dict:
+    """{token_key: Decimal} for the user's added tokens (last known value if a lookup fails or is slow)."""
+    wallets = {w["network"]: w["address"] for w in db.get_all_wallets(user_id) or []}
+    by_net = {}
+    for r in rows:
+        if r["network"] in wallets:
+            by_net.setdefault(r["network"], []).append(r)
+    out, now = {}, time.time()
+
+    async def one(net, items):
+        addr = wallets[net]
+        todo = []
+        for r in items:
+            hit = _CT_BALANCES.get((net, addr, r["contract"]))
+            if hit and (quick or now - hit[0] < CT_BALANCE_TTL):
+                out[r["token_key"]] = hit[1]
+            else:
+                todo.append(r)
+        if not todo:
+            return
+        raw = await _custom_raw_balances(net, addr, [r["contract"] for r in todo])
+        for r in todo:
+            if r["contract"] in raw:
+                amount = Decimal(raw[r["contract"]]) / Decimal(10 ** int(r["decimals"]))
+                _CT_BALANCES[(net, addr, r["contract"])] = (time.time(), amount)
+                out[r["token_key"]] = amount
+            else:
+                hit = _CT_BALANCES.get((net, addr, r["contract"]))
+                if hit:
+                    out[r["token_key"]] = hit[1]
+
+    await within(asyncio.gather(*(one(n, i) for n, i in by_net.items()), return_exceptions=True),
+                 3 if quick else 9, None)
+    return out
+
+
+def forget_custom_balances(address: str):
+    for k in [k for k in _CT_BALANCES if k[1] == address]:
+        _CT_BALANCES.pop(k, None)
+
+
+def _builtin_token_rows(have: set) -> list:
+    out = []
+    for k, t in TOKENS.items():
+        for net, meta in t.get("networks", {}).items():
+            if net in have and meta.get("address") and not meta.get("native") and net in NETWORKS:
+                out.append((k, net, meta["address"]))
+    return out
+
+
+def _token_item(network, symbol, name, contract, logo, price, change, rate, **extra) -> dict:
+    info = _mini_net(network)
+    return {**info, "network_symbol": _mini_asset(info["network_symbol"]), "symbol": _mini_asset(symbol),
+            "name": name or symbol, "contract": contract or "", "logo": logo or "",
+            "price": f"{price * rate:.10f}" if price is not None else None,
+            "change_24h": round(float(change), 2) if change is not None else None, **extra}
+
+
+async def app_tokens(user_id: int, query: dict = None) -> dict:
+    """Token manager: the user's tokens and popular ones, or search results for a name or contract."""
+    query = query or {}
+    q = str(query.get("q") or "").strip()[:80]
+    only = str(query.get("network") or "").upper()
+    only = only if only in NETWORKS else ""
+    code, sym, rate = await user_money(user_id)
+    have = {w["network"] for w in db.get_all_wallets(user_id) or [] if w["network"] in NETWORKS}
+    prefs = {(r["network"], r["token_key"]): r for r in db.list_user_tokens(user_id)}
+    held = set()
+    for w in db.get_all_wallets(user_id) or []:
+        if w["network"] in NETWORKS:
+            hold, _ = cached_holdings(w["network"], w["address"], refresh=False)
+            held |= {(w["network"], _mini_asset(s)) for s, a, _v in hold or [] if a and a > 0}
+
+    def builtin(k, net, contract):
+        t = TOKENS[k]
+        p = prefs.get((net, k))
+        on = not p["hidden"] if p else (net, _mini_asset(t["symbol"])) in held
+        change = PriceFetcher.change_24h(t["symbol"])
+        price = PriceFetcher.last_prices([t["symbol"]]).get(t["symbol"]) if COINGECKO_IDS.get(t["symbol"]) else None
+        return _token_item(net, t["symbol"], t["name"], contract, f"/logo/{_mini_asset(t['symbol'])}.png",
+                           price if price else None, change, rate, key=k, on=on, builtin=True, custom=False,
+                           held=(net, _mini_asset(t["symbol"])) in held, verified=True)
+
+    customs = [r for r in prefs.values() if r["token_key"].startswith("c:") and r["network"] in have]
+    dex = {}
+    for net in {r["network"] for r in customs}:
+        dex.update({(net, c): v for c, v in (await dex_tokens(net, [r["contract"] for r in customs
+                                                                    if r["network"] == net])).items()})
+
+    def custom(r):
+        d = dex.get((r["network"], r["contract"]), {})
+        return _token_item(r["network"], r["symbol"], r["name"], r["contract"],
+                           r["logo"] or d.get("logo") or token_logo_fallback(r["network"], r["contract"]),
+                           d.get("price"), d.get("change"), rate, key=r["token_key"], on=not r["hidden"],
+                           builtin=False, custom=True, held=False, verified=False, decimals=r["decimals"])
+
+    base = {"currency": code, "symbol": sym, "limit": CUSTOM_TOKEN_LIMIT,
+            "networks": [{**_mini_net(n), "network_symbol": _mini_asset(NETWORKS[n]["symbol"])}
+                         for n in CUSTOM_TOKEN_CHAINS if n in have]}
+    rows = _builtin_token_rows(have)
+    if not q:
+        mine = [custom(r) for r in customs if not only or r["network"] == only]
+        popular = [builtin(k, n, c) for k, n, c in rows if not only or n == only]
+        popular.sort(key=lambda x: (not x["on"], not x["held"]))
+        return {**base, "mode": "list", "mine": mine, "popular": popular}
+
+    nets = [n for n in contract_address_networks(q) if n in have]
+    nets = [n for n in nets if n == only] or nets
+    if nets:
+        found = []
+        for k, n, c in rows:
+            if n in nets and _same_contract(n, c, q):
+                found.append(builtin(k, n, c))
+        for r in customs:
+            if r["network"] in nets and _same_contract(r["network"], r["contract"], q):
+                found.append(custom(r))
+        known = {x["network"] for x in found}
+        todo = [n for n in nets if n not in known]
+        metas = await asyncio.gather(*(token_meta(n, q) for n in todo), return_exceptions=True)
+        dexs = await asyncio.gather(*(dex_tokens(n, [q]) for n in todo), return_exceptions=True)
+        errors = 0
+        for n, m, d in zip(todo, metas, dexs):
+            if isinstance(m, Exception):
+                errors += 1
+                continue
+            if not m:
+                continue
+            d = (d if isinstance(d, dict) else {}).get(q, {})
+            symbol = _clean_symbol(m.get("symbol") or d.get("symbol")) or "TOKEN"
+            found.append(_token_item(n, symbol, _clean_name(m.get("name") or d.get("name")) or symbol, q,
+                                     m.get("logo") or d.get("logo") or token_logo_fallback(n, q),
+                                     d.get("price"), d.get("change"), rate, key="", on=False, builtin=False,
+                                     custom=True, held=False, verified=bool(m.get("verified")),
+                                     decimals=m["decimals"], liquidity=round(d.get("liquidity") or 0)))
+        note = ""
+        if not found:
+            note = ("Couldn't reach the network. Check the address and try again." if errors
+                    else "No token found at this address on " + ", ".join(NETWORKS[n]["name"] for n in nets) + ".")
+        return {**base, "mode": "address", "results": found, "note": note}
+
+    ql = q.lower()
+    results = [builtin(k, n, c) for k, n, c in rows if (not only or n == only) and
+               (ql in TOKENS[k]["symbol"].lower() or ql in TOKENS[k]["name"].lower())]
+    results += [custom(r) for r in customs if (not only or r["network"] == only) and
+                (ql in r["symbol"].lower() or ql in (r["name"] or "").lower())]
+    taken = {(x["network"], x["contract"].lower()) for x in results}
+    if len(ql) >= 2:
+        for x in await dex_search(q):
+            if x["network"] not in have or (only and x["network"] != only):
+                continue
+            if (x["network"], x["contract"].lower()) in taken:
+                continue
+            if lookup_token_by_address(x["network"], x["contract"]):
+                continue
+            taken.add((x["network"], x["contract"].lower()))
+            results.append(_token_item(x["network"], _clean_symbol(x["symbol"]) or "TOKEN",
+                                       _clean_name(x["name"]), x["contract"],
+                                       x["logo"] or token_logo_fallback(x["network"], x["contract"]),
+                                       x["price"], x["change"], rate, key="", on=False, builtin=False,
+                                       custom=True, held=False, verified=False,
+                                       liquidity=round(x["liquidity"])))
+    return {**base, "mode": "search", "results": results[:30],
+            "note": "" if results else f"No tokens match “{q}”. Try pasting the contract address."}
+
+
+async def app_tokens_manage(user_id: int, body: dict) -> dict:
+    """add / show / hide / remove a token on the user's dashboard."""
+    action = str(body.get("action") or "")
+    network = str(body.get("network") or "").upper()
+    if network not in NETWORKS or not db.get_wallet(user_id, network):
+        return {"error": "Pick a network you have a wallet on."}
+    key = str(body.get("key") or "")
+    contract = str(body.get("contract") or "").strip()
+    if action == "add" and contract and not key:
+        if network not in CUSTOM_TOKEN_CHAINS:
+            return {"error": f"Custom tokens aren't supported on {NETWORKS[network]['name']} yet."}
+        if network not in contract_address_networks(contract):
+            return {"error": "That isn't a valid contract address for " + NETWORKS[network]["name"] + "."}
+        if NETWORKS[network]["type"] == "evm":
+            contract = Web3.to_checksum_address(contract)
+        known = lookup_token_by_address(network, contract)
+        if known:
+            key = known["symbol"]
+        else:
+            key = custom_key(network, contract)
+            if not db.get_user_token(user_id, network, key):
+                if db.count_custom_tokens(user_id) >= CUSTOM_TOKEN_LIMIT:
+                    return {"error": f"You can add up to {CUSTOM_TOKEN_LIMIT} tokens."}
+                try:
+                    meta = await token_meta(network, contract)
+                except Exception as e:
+                    logger.warning(f"Token lookup failed on {network} {contract}: {e}")
+                    return {"error": f"Couldn't reach {NETWORKS[network]['name']}. Try again."}
+                if not meta:
+                    return {"error": f"No token found at this address on {NETWORKS[network]['name']}."}
+                d = (await dex_tokens(network, [contract])).get(contract, {})
+                symbol = _clean_symbol(meta.get("symbol") or d.get("symbol")) or "TOKEN"
+                logo = meta.get("logo") or d.get("logo") or ""
+                db.save_user_token(user_id, network, key, contract=contract, symbol=symbol,
+                                   name=_clean_name(meta.get("name") or d.get("name")) or symbol,
+                                   decimals=int(meta["decimals"]),
+                                   logo=logo if logo.startswith("https://") else "")
+                custom_token(key)
+                return {"ok": True, "key": key}
+    if key in TOKENS:
+        meta = TOKENS[key].get("networks", {}).get(network) or {}
+        if not meta.get("address") or meta.get("native"):
+            return {"error": "That token isn't available on this network."}
+        if action in ("add", "show"):
+            db.save_user_token(user_id, network, key, hidden=0)
+        elif action in ("hide", "remove"):
+            db.save_user_token(user_id, network, key, hidden=1)
+        else:
+            return {"error": "Unknown action."}
+        return {"ok": True, "key": key}
+    if not key.startswith("c:") or not db.get_user_token(user_id, network, key):
+        return {"error": "Unknown token."}
+    if action in ("add", "show"):
+        db.save_user_token(user_id, network, key, hidden=0)
+    elif action == "hide":
+        db.save_user_token(user_id, network, key, hidden=1)
+    elif action == "remove":
+        db.delete_user_token(user_id, network, key)
+    else:
+        return {"error": "Unknown action."}
+    return {"ok": True, "key": key}
 
 
 class MiniAppAPI:
@@ -15214,12 +15931,28 @@ class MiniAppAPI:
             for sym, amount, value in res:
                 if amount and amount > 0:
                     rows.append((w["network"], sym, Decimal(str(amount)), value))
+        prefs = [p for p in db.list_user_tokens(user_id) if p["network"] in NETWORKS]
+        customs = [p for p in prefs if p["token_key"].startswith("c:") and not p["hidden"]]
+        hidden = {(p["network"], _mini_asset((TOKENS.get(p["token_key"]) or p)["symbol"]))
+                  for p in prefs if p["hidden"]}
+        custom_sol = {p["symbol"].lower() for p in customs if p["network"] == "SOLANA"}
+        rows = [r for r in rows if r[1] == NETWORKS[r[0]]["symbol"] or (
+            (r[0], _mini_asset(r[1])) not in hidden and not (r[0] == "SOLANA" and r[3] is not None
+                                                             and r[1].lower() in custom_sol))]
         held = {(net, _mini_asset(sym)) for net, sym, _, _ in rows}
         loaded = {w["network"] for w, res in zip(wallets, results) if not isinstance(res, Exception)}
         for net in MINI_PINNED_NETWORKS:
             sym = NETWORKS.get(net, {}).get("symbol")
             if sym and net in loaded and (net, _mini_asset(sym)) not in held:
                 rows.append((net, sym, Decimal(0), None))
+        for p in prefs:
+            t = TOKENS.get(p["token_key"])
+            if t and not p["hidden"] and p["network"] in loaded and (p["network"], _mini_asset(t["symbol"])) not in held:
+                rows.append((p["network"], t["symbol"], Decimal(0), None))
+                held.add((p["network"], _mini_asset(t["symbol"])))
+        custom_amounts = await custom_token_balances(user_id, customs, quick) if customs else {}
+        if customs and len(custom_amounts) < len([p for p in customs if p["network"] in loaded]):
+            stale_any = True
         need = sorted({sym for _, sym, _, value in rows if value is None})
         code = db.get_currency(user_id)
         symbol = CURRENCIES[code]
@@ -15246,6 +15979,25 @@ class MiniAppAPI:
                              "value": f"{value:.2f}", "price": f"{unit:.8f}",
                              "change_24h": round(change, 2) if change is not None else None,
                              "native": _mini_asset(sym) == _mini_asset(info["network_symbol"])})
+        dex = {}
+        for net in {p["network"] for p in customs}:
+            got = await within(dex_tokens(net, [p["contract"] for p in customs if p["network"] == net]),
+                               budget, {})
+            dex.update({(net, c): v for c, v in got.items()})
+        for p in customs:
+            amount = custom_amounts.get(p["token_key"])
+            if amount is None:
+                continue
+            d = dex.get((p["network"], p["contract"]), {})
+            unit = Decimal(str(d["price"])) * rate if d.get("price") is not None else Decimal(0)
+            value = amount * unit
+            total += value
+            holdings.append({"symbol": p["symbol"], **_mini_net(p["network"]), "amount": dec_str(amount),
+                             "value": f"{value:.2f}", "price": f"{unit:.10f}",
+                             "change_24h": round(float(d["change"]), 2) if d.get("change") is not None else None,
+                             "native": False, "custom": True, "key": p["token_key"], "contract": p["contract"],
+                             "name": p["name"], "priced": d.get("price") is not None,
+                             "logo": p["logo"] or d.get("logo") or token_logo_fallback(p["network"], p["contract"])})
         holdings.sort(key=lambda h: Decimal(h["value"]), reverse=True)
         data = {"total": f"{total:.2f}", "currency": code, "symbol": symbol, "wallets": len(wallets),
                 "holdings": holdings, "updated": ist_clock(), "stale": stale_any}
@@ -15287,6 +16039,14 @@ class MiniAppAPI:
         return {"range": rng, "currency": code, "symbol": symbol, "points": out,
                 "high": max(vals) if vals else None, "low": min(vals) if vals else None,
                 "change": round((vals[-1] / vals[0] - 1) * 100, 2) if len(vals) > 1 and vals[0] else None}
+
+    @staticmethod
+    async def tokens(user_id: int, query: dict) -> dict:
+        return await app_tokens(user_id, query)
+
+    @staticmethod
+    async def tokens_manage(user_id: int, body: dict) -> dict:
+        return await app_tokens_manage(user_id, body)
 
     @staticmethod
     async def settings(user_id: int, body: dict) -> dict:
@@ -15778,7 +16538,7 @@ async def send_from_wallet(network: str, encrypted_key: str, to_address: str, am
                            token: str = None, memo: str = None) -> dict:
     """Send native coin or a built-in token from a stored wallet (key decrypted only here)."""
     info = NETWORKS[network]
-    meta = TOKENS.get(token, {}).get("networks", {}).get(network, {}) if token else {}
+    meta = token_info(token).get("networks", {}).get(network, {}) if token else {}
     contract = None if not token or meta.get("native") else meta.get("address")
     key = CryptoUtils.decrypt_private_key(encrypted_key)
     try:
@@ -15809,7 +16569,7 @@ def _tx_from_result(result: dict, network: str) -> tuple:
 
 
 def _token_symbol(token, network) -> str:
-    return TOKENS[token]["symbol"] if token in TOKENS else NETWORKS[network]["symbol"]
+    return token_info(token).get("symbol") or NETWORKS[network]["symbol"]
 
 
 SEND_ETA = {
@@ -15868,8 +16628,9 @@ async def app_send_review(user_id: int, body: dict) -> dict:
     token = body.get("token") or None
     if network not in NETWORKS or not db.get_wallet(user_id, network):
         return {"error": "Pick a network you have a wallet on."}
-    if token and (token not in TOKENS or network not in get_available_networks_for_token(token)):
+    if token and (not token_info(token) or network not in get_available_networks_for_token(token)):
         return {"error": "That token isn't available on this network."}
+    custom = custom_token(token)
     address = str(body.get("address") or "").strip()
     owner = user_id in (ALLOWED_USER_ID, VEX_WALLET_ID)
     if owner and address.lower().lstrip("@") == VEX_WALLET_NAME and vex_wallets().get(network):
@@ -15878,15 +16639,20 @@ async def app_send_review(user_id: int, body: dict) -> dict:
     if err:
         return {"error": err}
     info = NETWORKS[network]
-    meta = TOKENS.get(token, {}).get("networks", {}).get(network, {}) if token else {}
+    meta = token_info(token).get("networks", {}).get(network, {}) if token else {}
     is_native = not token or meta.get("native", False)
     symbol = _token_symbol(token, network)
+
+    async def token_price():
+        if custom:
+            return (await dex_tokens(network, [meta["address"]])).get(meta["address"], {}).get("price")
+        return await live_usd_price(symbol)
     balance, max_native, fee, native_price, price = await asyncio.gather(
         get_withdrawable_balance(user_id, network, None if is_native else token),
         resolve_withdraw_keyword_amount(user_id, network, token, "max") if is_native else asyncio.sleep(0),
         estimate_withdraw_fee(network, not is_native),
         live_usd_price(info["symbol"]),
-        live_usd_price(symbol),
+        token_price(),
     )
     price = Decimal(str(price)) if price else None
     native_price = Decimal(str(native_price)) if native_price else None
@@ -15966,6 +16732,7 @@ async def app_send_confirm(user_id: int, body: dict) -> dict:
         ledger_asset = review["token"] or get_ledger_asset(network)
         db.debit_balance(user_id, ledger_asset, Decimal(review["amount"]), "withdraw", network, tx)
         forget_wallet_balance(wallet["address"])
+        forget_custom_balances(wallet["address"])
         markup = _app_buttons(url, network=network)
         msg = await _app_notify(user_id, app_send_notice(review, tx), url, markup)
         if msg is not None and tx and NETWORKS[network]["type"] == "evm":
@@ -16263,6 +17030,22 @@ async def app_send_assets(user_id: int, query: dict) -> dict:
                       "native": token is None or TOKENS.get(token, {}).get("networks", {}).get(net, {}).get("native", False),
                       "balance": _fmt_amount(balance), "value": f"{value * rate:.2f}",
                       "usd_price": str(prices.get(symbol) or ""), "memo": NETWORKS[net]["type"] == "ton"})
+    customs = [r for r in db.list_user_tokens(user_id) if r["token_key"].startswith("c:") and not r["hidden"]
+               and r["network"] in nets]
+    if customs:
+        amounts = await custom_token_balances(user_id, customs)
+        for r in customs:
+            amount = amounts.get(r["token_key"])
+            if not amount or amount <= 0:
+                continue
+            d = (await dex_tokens(r["network"], [r["contract"]])).get(r["contract"], {})
+            usd = d.get("price")
+            items.append({"network": r["network"], "network_name": NETWORKS[r["network"]]["name"],
+                          "token": r["token_key"], "symbol": r["symbol"], "custom": True,
+                          "logo": r["logo"] or d.get("logo") or token_logo_fallback(r["network"], r["contract"]),
+                          "network_symbol": _mini_asset(NETWORKS[r["network"]]["symbol"]), "native": False,
+                          "balance": _fmt_amount(amount), "value": f"{amount * (usd or 0) * rate:.2f}",
+                          "usd_price": str(usd or ""), "memo": False})
     items.sort(key=lambda i: Decimal(i["value"]), reverse=True)
     return {"items": items, "currency": code, "symbol": sym}
 
@@ -17352,6 +18135,7 @@ def main():
     application.add_handler(CommandHandler("admin_help", admin_help_command))
     application.add_handler(CommandHandler("vexwallet", vexwallet_command))
     application.add_handler(CommandHandler("vexsign", vexsign_command))
+    application.add_handler(CommandHandler("emojipack", emojipack_command))
     application.add_handler(CommandHandler("get_link", get_link_command))
     application.add_handler(CallbackQueryHandler(get_link_callback, pattern=r"^getlink:-?\d+$"))
     application.add_handler(CommandHandler("rescue", rescue_command))
