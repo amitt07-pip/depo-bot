@@ -744,13 +744,27 @@ def _photo_file_ids(obj, found):
             _photo_file_ids(v, found)
 
 
-def address_card_spec(symbol, network_name, address, balance=None, title="DEPOSIT"):
+def username_tip(user_id) -> str:
+    """Caption line telling a user that Vex users can send to their @username instead of an address."""
+    if user_id is None or user_id == VEX_WALLET_ID:
+        return ""
+    name = db.get_username(user_id)
+    if name:
+        return (f"{ui('idea')} <i>Vex users can also send to you as <b>@{esc(name)}</b>, "
+                f"no address needed.</i>")
+    return (f"{ui('idea')} <i>Set a Vex username in the app (Settings \u2192 Username) so Vex users "
+            f"can send to you without this address.</i>")
+
+
+def address_card_spec(symbol, network_name, address, balance=None, title="DEPOSIT", user_id=None):
     """Card image that replaces the banner and the address details on rich screens."""
     if balance is not None:
         balance = (str(balance).replace("`", "").split() or ["0"])[0]
+    caption = f"{ui('deposit')}  <b>{esc(title.title())} {esc(symbol)}</b> \u00b7 {esc(network_name)}"
+    tip = username_tip(user_id) if title == "DEPOSIT" else ""
     return {"symbol": symbol, "network": network_name, "address": address,
             "balance": balance, "title": title,
-            "caption": f"{ui('deposit')}  <b>{esc(title.title())} {esc(symbol)}</b> \u00b7 {esc(network_name)}"}
+            "caption": caption + (f"\n\n{tip}" if tip else "")}
 
 
 async def send_rich_screen(bot, chat_id, banner_name, caption, keyboard,
@@ -1208,7 +1222,7 @@ def withdraw_card_spec(text: str, parse_mode, state: dict) -> dict:
             if not value and i + 1 < len(lines):
                 i += 1
                 value = lines[i]
-            if label.lower() == "example":
+            if label.lower() in ("example", "tip"):
                 notes.append(f"{label}: {value}")
             elif label.lower() in ("warning", "note", "error"):
                 (warnings if label.lower() == "warning" else notes).append(
@@ -1475,7 +1489,12 @@ def card_caption(spec: dict, state: dict) -> str:
         trail = withdraw_trail(state)
         add("Asset", trail[0])
         add("Amount", trail[1])
-        add("Address", data.get("withdraw_address"), code=True)
+        named = data.get("withdraw_to_name")
+        if named and data.get("withdraw_address") and named[0] == data.get("withdraw_address"):
+            add("To", "@" + named[1])
+            add("Address", short5(named[0]), code=True)
+        else:
+            add("Address", data.get("withdraw_address"), code=True)
         add("Memo", data.get("withdraw_memo"), code=True)
     alias = {"token": "asset", "network": "asset", "to": "address", "destination": "address",
              "comment": "memo", "send to": "address"}
@@ -1486,6 +1505,8 @@ def card_caption(spec: dict, state: dict) -> str:
             continue
         add(key.title() if key != low else label, value,
             code="hash" in low or key in ("address", "memo"))
+    if spec.get("tip"):
+        lines += ["", f"{ui('idea')} <i>{esc(spec['tip'])}</i>"]
     return "\n".join(lines)
 
 
@@ -1498,11 +1519,15 @@ async def withdraw_card_message(bot, chat_id, text, parse_mode, reply_markup, ta
     else:
         spec = withdraw_card_spec(text, parse_mode, state)
         spec["trail"] = withdraw_trail(state)
+    tips = [n[5:] for n in spec["notes"] if n.startswith("Tip: ")]
+    spec["notes"] = [n for n in spec["notes"] if not n.startswith("Tip: ")]
     try:
         brand = f"@{bot.username}" if getattr(bot, "username", None) else None
     except Exception:
         brand = None
     png = await asyncio.to_thread(render_withdraw_card, brand=brand, **spec)
+    if tips:
+        spec["tip"] = tips[0]
     rows = list(reply_markup.inline_keyboard) if isinstance(reply_markup, InlineKeyboardMarkup) else []
     for label, value in spec["rows"]:
         if "hash" in label.lower() and len(value) > 20 and " " not in value:
@@ -8383,7 +8408,7 @@ async def deposit_shortcut(update: Update, context: ContextTypes.DEFAULT_TYPE, t
     if await send_rich_screen(
         context.bot, update.effective_chat.id, "deposit", response_text,
         InlineKeyboardMarkup(keyboard), qr=address,
-        card=address_card_spec(token, network_info["name"], address, balance_str)
+        card=address_card_spec(token, network_info["name"], address, balance_str, user_id=user_id)
     ):
         return
 
@@ -9069,7 +9094,11 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "<code>/balance &lt;address&gt;</code>  <i>All token balances</i>\n"
         "<code>/balance &lt;tx hash|link&gt;</code>  <i>Transaction details</i>\n\n"
         f"{h_html('withdraw', 'Withdrawals')}\n"
-        "<code>/withdraw</code>  <i>Send funds to an external wallet</i>\n\n"
+        "<code>/withdraw</code>  <i>Send funds to an external wallet</i>\n"
+        "<i>Tip: at the address step, type a Vex @username (e.g. @riya) to send to a Vex user without their address.</i>\n\n"
+        f"{h_html('user', 'Usernames')}\n"
+        "<i>Set your Vex username in the app: Settings \u2192 Username. Vex users can then send to your @username "
+        "instead of copying your address.</i>\n\n"
         f"{h_html('convert', 'Convert')}\n"
         "<code>/convert</code> or <code>/swap</code>  <i>Swap between supported assets</i>\n\n"
         f"{h_html('card', 'Wallet Generation')}\n"
@@ -9945,7 +9974,7 @@ async def refresh_send_balance(update: Update, context: ContextTypes.DEFAULT_TYP
         [InlineKeyboardButton("Main Menu", callback_data="main_menu")]
     ]
 
-    card = address_card_spec(token, network_info["name"], address, balance_str)
+    card = address_card_spec(token, network_info["name"], address, balance_str, user_id=user_id)
     if await replace_with_rich(
         query, "deposit", response_text, InlineKeyboardMarkup(keyboard), qr=address, card=card
     ) or await replace_with_card_photo(query, card, InlineKeyboardMarkup(keyboard)):
@@ -11099,7 +11128,7 @@ async def confirm_deposit_selection(update: Update, context: ContextTypes.DEFAUL
 
     if await send_rich_screen(
         context.bot, chat_id, "deposit", caption_text, InlineKeyboardMarkup(keyboard), "Markdown", qr=address,
-        card=address_card_spec(token, network_info.get("name", network), address, balance_display)
+        card=address_card_spec(token, network_info.get("name", network), address, balance_display, user_id=user_id)
     ):
         return ConversationHandler.END
 
@@ -11197,7 +11226,7 @@ async def show_deposit_address(
 
     if await replace_with_rich(
         query, "deposit", text, InlineKeyboardMarkup(keyboard), "Markdown", qr=wallet["address"],
-        card=address_card_spec(info["symbol"], info["name"], wallet["address"])
+        card=address_card_spec(info["symbol"], info["name"], wallet["address"], user_id=user_id)
     ):
         return
 
@@ -11344,7 +11373,7 @@ async def show_token_deposit_address(
 
     if await replace_with_rich(
         query, "deposit", text, InlineKeyboardMarkup(keyboard), "Markdown", qr=wallet["address"],
-        card=address_card_spec(token_info["symbol"], network_info["name"], wallet["address"])
+        card=address_card_spec(token_info["symbol"], network_info["name"], wallet["address"], user_id=user_id)
     ):
         return
 
@@ -11452,7 +11481,7 @@ async def show_combo_deposit(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     if await replace_with_rich(
         query, "deposit", text, InlineKeyboardMarkup(keyboard), "Markdown", qr=wallet["address"],
-        card=address_card_spec(token, network_info["name"], wallet["address"], balance_str)
+        card=address_card_spec(token, network_info["name"], wallet["address"], balance_str, user_id=user_id)
     ):
         return
 
@@ -11544,7 +11573,7 @@ async def refresh_deposit_balance(update: Update, context: ContextTypes.DEFAULT_
         f"Balance: {balance_str} {token}\n\n"
         f"*Address:*\n`{wallet['address']}`"
     )
-    card = address_card_spec(token, network_info["name"], wallet["address"], balance_str)
+    card = address_card_spec(token, network_info["name"], wallet["address"], balance_str, user_id=user_id)
     if await replace_with_rich(
         query, "deposit", text, InlineKeyboardMarkup(keyboard), "Markdown", qr=wallet["address"], card=card
     ) or await replace_with_card_photo(query, card, InlineKeyboardMarkup(keyboard)):
@@ -12566,7 +12595,8 @@ async def _process_withdraw_amount(update, context, chat_id: int, amount: str):
         text=f"{icon} *Withdraw {symbol}*\n\n"
         f"\U0001F4B0 *Amount:* `{amount} {symbol}`\n\n"
         f"\U0001F4DD *Step 2/3:* Enter the destination address:\n\n"
-        f"_Reply with the {info['name']} address or a Vex @username_",
+        f"_Reply with the {info['name']} address or a Vex @username_\n\n"
+        f"\U0001F4A1 Tip: Sending to a Vex user? Type their @username, no address needed.",
         parse_mode="Markdown",
         reply_markup=withdraw_address_choices(context, update.effective_user.id, network)
     )
@@ -13240,7 +13270,11 @@ async def show_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "<code>/balance &lt;address&gt;</code>  <i>All token balances</i>\n"
         "<code>/balance &lt;tx hash|link&gt;</code>  <i>Transaction details</i>\n\n"
         f"{h_html('withdraw', 'Withdrawals')}\n"
-        "<code>/withdraw</code>  <i>Send funds to an external wallet</i>\n\n"
+        "<code>/withdraw</code>  <i>Send funds to an external wallet</i>\n"
+        "<i>Tip: at the address step, type a Vex @username (e.g. @riya) to send to a Vex user without their address.</i>\n\n"
+        f"{h_html('user', 'Usernames')}\n"
+        "<i>Set your Vex username in the app: Settings \u2192 Username. Vex users can then send to your @username "
+        "instead of copying your address.</i>\n\n"
         f"{h_html('convert', 'Convert')}\n"
         "<code>/convert</code> or <code>/swap</code>  <i>Swap between supported assets</i>\n\n"
         f"{h_html('card', 'Wallet Generation')}\n"
