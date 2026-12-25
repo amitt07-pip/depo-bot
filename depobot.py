@@ -31,7 +31,7 @@ except ImportError:
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, MessageEntity,
-    CopyTextButton, Message, Chat, MenuButtonWebApp, WebAppInfo
+    CopyTextButton, Message, Chat, MenuButtonWebApp, WebAppInfo, CallbackQuery, User
 )
 from telegram.warnings import PTBUserWarning
 warnings.filterwarnings("ignore", message=r".*per_message=False", category=PTBUserWarning)
@@ -42,6 +42,7 @@ from telegram.ext import (
     CommandHandler,
     CallbackQueryHandler,
     ContextTypes,
+    CallbackContext,
     BusinessConnectionHandler,
     ConversationHandler,
     Defaults,
@@ -12774,6 +12775,9 @@ async def _send_withdraw_review(context, chat_id: int, user_id: int, token_addre
         "token": token,
         "token_address": token_address,
         "memo": memo,
+        "vid": secrets.token_urlsafe(12),
+        "created": time.time(),
+        "chat_id": chat_id,
     }
     if token:
         symbol, icon = TOKENS[token]["symbol"], TOKENS[token]["icon"]
@@ -12797,8 +12801,24 @@ async def _send_withdraw_review(context, chat_id: int, user_id: int, token_addre
     fee_lines += f"\U0001F4E5 *You receive:* `{amount} {symbol}`\n"
     if fee is not None and is_native:
         fee_lines += f"\U0001F4B3 *Total cost:* `\u2248 {_fmt_amount(Decimal(str(amount)) + fee)} {symbol}`\n"
+    named = ud.get("withdraw_to_name")
+    wallet = db.get_wallet(user_id, network)
+    pending_withdrawals[user_id]["summary"] = {
+        "symbol": symbol, "network": network, "network_name": info["name"], "network_symbol": info["symbol"],
+        "native": bool(is_native), "amount": str(amount),
+        "value_usd": f"{Decimal(str(amount)) * price:,.2f}" if price else "",
+        "fee": _fmt_amount(fee) if fee is not None else "", "fee_symbol": info["symbol"],
+        "fee_usd": f"{fee * native_price:,.2f}" if fee is not None and native_price else "",
+        "total": _fmt_amount(Decimal(str(amount)) + fee) if fee is not None and is_native else "",
+        "address": address, "to_username": named[1] if named and named[0] == address else "",
+        "memo": memo or "", "is_ton": info["type"] == "ton",
+        "from_address": wallet["address"] if wallet else "", "from_name": db.get_username(user_id) or "",
+    }
+    verify_url = withdraw_verify_url(pending_withdrawals[user_id]["vid"])
+    confirm = (InlineKeyboardButton("\U0001F510 Verify & Send", web_app=WebAppInfo(url=verify_url)) if verify_url
+               else InlineKeyboardButton("\u2705 Confirm Withdrawal", callback_data="exec_withdraw"))
     keyboard = [
-        [InlineKeyboardButton("\u2705 Confirm Withdrawal", callback_data="exec_withdraw")],
+        [confirm],
         [InlineKeyboardButton("\u274c Cancel", callback_data="cancel_withdraw")]
     ]
     msg = await context.bot.send_message(
@@ -12820,7 +12840,75 @@ async def _send_withdraw_review(context, chat_id: int, user_id: int, token_addre
         reply_markup=InlineKeyboardMarkup(keyboard)
     )
     ud["withdraw_msg_id"] = msg.message_id
+    if user_id in pending_withdrawals:
+        pending_withdrawals[user_id]["msg_id"] = msg.message_id
     return WITHDRAW_CONFIRM
+
+
+WITHDRAW_VERIFY_TTL = 600
+
+
+def withdraw_verify_url(vid: str):
+    """Mini App page where the user confirms a bot withdrawal with biometrics or PIN (None without HTTPS)."""
+    if os.getenv("WITHDRAW_VERIFY", "1") == "0" or not MINI_APP_URL.startswith("https://"):
+        return None
+    return f"{MINI_APP_URL.rstrip('/')}/verify/{vid}"
+
+
+def _verify_pending(user_id: int, vid):
+    """(owner id, pending withdrawal) for verification id `vid`, if it belongs to this user and hasn't expired."""
+    for uid in dict.fromkeys((user_id, vex_owner_id(user_id))):
+        p = pending_withdrawals.get(uid)
+        if (p and vid and secrets.compare_digest(str(p.get("vid") or ""), str(vid))
+                and time.time() - p.get("created", 0) < WITHDRAW_VERIFY_TTL and p.get("msg_id")):
+            return uid, p
+    return None, None
+
+
+class _VerifiedQuery(CallbackQuery):
+    """The Confirm tap the bot makes for itself once the user has verified in the Mini App."""
+    async def answer(self, *args, **kwargs):
+        return True
+
+
+async def _run_verified_withdraw(user_id: int, p: dict):
+    app = MINI_APP.get("application")
+    if app is None:
+        return
+    chat = Chat(p["chat_id"], "private")
+    msg = Message(p["msg_id"], datetime.now(), chat)
+    msg.set_bot(app.bot)
+    q = _VerifiedQuery(id=f"vex-verified-{p['vid']}", from_user=User(user_id, "Vex", False),
+                       chat_instance="vex-verify", message=msg, data="exec_withdraw")
+    q.set_bot(app.bot)
+    upd = Update(update_id=0, callback_query=q)
+    try:
+        await app.process_update(upd)
+        if pending_withdrawals.get(user_id) is p:
+            await execute_withdraw(upd, CallbackContext.from_update(upd, app))
+    except Exception as e:
+        logger.error(f"Verified withdrawal for {user_id} failed: {e}")
+
+
+async def app_wd_pending(user_id: int, query: dict) -> dict:
+    uid, p = _verify_pending(user_id, query.get("id"))
+    if not p:
+        return {"error": "This withdrawal has expired or was already sent. Start a new one in the chat."}
+    return {**p["summary"], "verified": bool(p.get("verified"))}
+
+
+async def app_wd_verify(user_id: int, body: dict) -> dict:
+    uid, p = _verify_pending(user_id, body.get("id"))
+    if not p:
+        return {"error": "This withdrawal has expired or was already sent. Start a new one in the chat."}
+    if p.get("verified"):
+        return {"ok": True}
+    err = await check_auth(uid, body)
+    if err:
+        return {"error": err, "pin_error": True}
+    p["verified"] = True
+    asyncio.create_task(_run_verified_withdraw(uid, p))
+    return {"ok": True}
 
 
 def _withdraw_to_lines(ud, address: str) -> str:
@@ -12944,6 +13032,10 @@ async def toggle_withdraw_amount_unit(update: Update, context: ContextTypes.DEFA
 @withdraw_cards(5)
 async def execute_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    pending = pending_withdrawals.get(query.from_user.id)
+    if pending and pending.get("vid") and withdraw_verify_url(pending["vid"]) and not pending.get("verified"):
+        await query.answer("Tap Verify & Send and confirm with Face ID, fingerprint or your PIN.", show_alert=True)
+        return WITHDRAW_CONFIRM
     await query.answer()
 
     user_id = query.from_user.id
@@ -17825,12 +17917,14 @@ for _name, _fn in {
     "gift_convert": app_gift_convert, "gift_dir": gift_dir, "nfts": app_nfts, "nft_send": app_nft_send,
     "tx_status": app_tx_status,
     "swap_status": app_swap_status, "send_resolve": app_send_resolve,
+    "wd_pending": app_wd_pending, "wd_verify": app_wd_verify,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 
 
 async def start_mini_app(application):
     MINI_APP["bot"] = application.bot
+    MINI_APP["application"] = application
     if not (MINI_APP_URL or os.getenv("MINI_APP_PORT")):
         return
     try:

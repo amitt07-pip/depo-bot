@@ -288,6 +288,11 @@ textarea.field{resize:none;min-height:72px;font-family:"JetBrains Mono",ui-monos
 .flip svg.i{width:18px;height:18px}
 /* pin */
 .pinpad{position:fixed;inset:0;z-index:30;background:radial-gradient(120% 70% at 50% -10%,rgba(110,116,255,.22),transparent 60%),var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;overflow-x:hidden;overflow-y:auto}
+.vwait{display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted);padding:60px 0}
+.vbadge{display:flex;align-items:center;gap:6px;width:max-content;margin:4px auto 0;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:600;color:var(--muted);background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}
+.vbadge svg{width:14px;height:14px}
+.vh{margin:14px 0 4px;font-size:22px}
+.vok .rci{animation:dpop .4s cubic-bezier(.2,.9,.3,1.5)}
 .pinpad.on{display:flex;animation:pinfade .22s ease-out}
 .pinpad.out{animation:pinfadeout .2s ease-in forwards}
 .pinpad .pglow{position:absolute;width:420px;height:420px;border-radius:50%;top:-180px;left:50%;transform:translateX(-50%);background:conic-gradient(from 0deg,rgba(110,116,255,.0),rgba(139,92,246,.28),rgba(110,116,255,.0) 60%);filter:blur(60px);animation:pinspin 9s linear infinite;pointer-events:none}
@@ -1968,7 +1973,7 @@ async function setupPin() {
     if (a !== b) { pinShake(); note = "PINs didn't match. Try again."; continue; }
     pinBusy("Saving your PIN…");
     try { me = await post("/api/pin/set", {pin: a}); await pinSuccess("PIN set"); toast("PIN set"); } catch (e) { pinHide(); toast(e.message); return false; }
-    if (me.has_phrase && !me.backup_verified) { go("more"); moreOpen("backup"); } else go(tab);
+    if (tab === "verify") {} else if (me.has_phrase && !me.backup_verified) { go("more"); moreOpen("backup"); } else go(tab);
     return true;
   }
 }
@@ -2715,6 +2720,7 @@ function applyPath() {
       case "gifts": homeSeg = "gifts"; go("balances"); break;
       case "settings": tab = ""; go("more"); if (seg[1]) moreOpen(seg[1]); break;
       case "tokens": go("balances"); tokensOpen(); break;
+      case "verify": verifyWd(seg[1] || ""); break;
       case "token": pendingToken = [String(seg[1] || "").toUpperCase(), String(seg[2] || "").toUpperCase()]; go("balances"); break;
       default: go("balances"); routing = false; setPath("/", true);
     }
@@ -2722,6 +2728,71 @@ function applyPath() {
 }
 addEventListener("popstate", () => { if (!document.getElementById("auth").classList.contains("on")) { closeSheet(); applyPath(); } });
 
+
+// ---------- bot withdrawals: the chat's "Verify & Send" opens here; biometrics or PIN approve it
+let WV = null;
+async function verifyWd(id) {
+  tab = "verify"; WV = {id, r: null};
+  document.querySelectorAll(".tab").forEach(b => b.classList.remove("on"));
+  view.innerHTML = page("Confirm withdrawal", null, `<div class="vwait"><i class="spin"></i> Loading your withdrawal…</div>`);
+  try { WV.r = await api(`/api/withdraw/pending?id=${encodeURIComponent(id)}`, true); }
+  catch (e) { return verifyGone(e.message); }
+  if (WV.r.verified) return verifyDone();
+  verifyRender();
+}
+function verifyGone(msg) {
+  view.innerHTML = page("Confirm withdrawal", null, `<div class="rch"><div class="rci bad">${ic("x")}</div>
+    <h2 class="vh">Can't confirm this withdrawal</h2><p class="hint">${esc(msg || "It has expired or was already sent.")}</p></div>
+    <button class="btn full" onclick="verifyClose()">Back to chat</button>`);
+}
+async function verifyRender() {
+  if (!me) { try { await loadMe(); } catch (e) {} }
+  const r = WV.r, b = await bioInfo().catch(() => null), bio = bioOn(b);
+  const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><span>${v}</span></div>` : "";
+  const usd = v => v ? ` <small class="fiat">≈ $${esc(v)}</small>` : "";
+  const fee = r.fee ? `≈ ${esc(r.fee)} ${esc(r.fee_symbol)}${usd(r.fee_usd)}` : `<span style="color:var(--muted)">Shown after sending</span>`;
+  const total = r.native ? (r.total ? `${esc(r.total)} ${esc(r.symbol)}` : `${esc(r.amount)} ${esc(r.symbol)} + fee`)
+    : `${esc(r.amount)} ${esc(r.symbol)}${r.fee ? ` + ${esc(r.fee)} ${esc(r.fee_symbol)}` : ""}`;
+  const lbl = !me || !me.has_pin ? `${ic("lock")} Create a PIN to continue` : bio ? `${ic("shield")} Verify with ${esc(b.label)}` : `${ic("lock")} Confirm with PIN`;
+  view.innerHTML = page("Confirm withdrawal", null, `
+    <div class="vbadge">${ic("shield")} Requested in the Vex chat</div>
+    <div class="rvh">${logo(r.symbol, r.native ? null : r.network_symbol)}<div class="rva">−${esc(r.amount)} <span>${esc(r.symbol)}</span></div>
+      <div class="hint">${r.value_usd ? "≈ $" + esc(r.value_usd) : ""}</div></div>
+    <div class="kvbox">
+      ${kv("From", `<span class="kvs"><b>${r.from_name ? "@" + esc(r.from_name) : "Main wallet"}</b><small class="mono">${esc(short(r.from_address, 6, 6))}</small></span>`)}
+      ${kv("To", r.to_username ? `<span class="kvs"><b>@${esc(r.to_username)}</b><small class="mono">${esc(short(r.address, 5, 5))}</small></span>` : `<span class="kvs"><small class="mono addrfull">${esc(r.address)}</small></span>`)}
+      ${kv("Network", netChip(r.network_symbol, r.network_name))}
+      ${r.is_ton ? kv("Memo", r.memo ? `<code>${esc(r.memo)}</code>` : `<span style="color:var(--muted)">None</span>`) : ""}</div>
+    <div class="section"><span>Fee details</span></div>
+    <div class="kvbox">${kv("Amount", `${esc(r.amount)} ${esc(r.symbol)}${usd(r.value_usd)}`)}${kv("Network fee", fee)}
+      ${kv("Max total", `<b>${total}</b>`)}${kv("Recipient gets", `${esc(r.amount)} ${esc(r.symbol)}`)}</div>
+    <div class="note">${ic("shield")}<span>Transfers on ${esc(r.network_name)} can't be reversed. Check the address and network before you confirm.</span></div>
+    <div class="err" id="verr"></div>
+    <button class="btn full" id="vgo" onclick="verifyGo()">${lbl}</button>
+    <button class="btn ghost full" style="margin-top:10px" onclick="verifyClose()">Not now</button>
+    <div class="hint">Vex sends it as soon as you confirm. To cancel, tap Cancel in the chat.</div>`);
+}
+async function verifyGo() {
+  const btn = document.getElementById("vgo"), err = document.getElementById("verr");
+  err.textContent = ""; haptic("medium");
+  if (!me) { try { await loadMe(); } catch (e) {} }
+  if (!me || !me.has_pin) { if (!(await setupPin())) return; return verifyRender(); }
+  btn.disabled = true;
+  try {
+    const r = await withAuth("Confirm withdrawal", a => post("/api/withdraw/verify", {id: WV.id, ...a}));
+    if (r && r.ok) return verifyDone();
+  } catch (e) { err.textContent = e.message; }
+  btn.disabled = false;
+}
+function verifyDone() {
+  const r = WV.r || {};
+  view.innerHTML = page("Confirm withdrawal", null, `<div class="rch vok"><div class="rci ok">${ic("check")}</div>
+    <h2 class="vh">Verified</h2><p class="hint">Sending ${esc(r.amount || "")} ${esc(r.symbol || "")}${r.to_username ? " to @" + esc(r.to_username) : ""} now. Follow it in the chat.</p></div>
+    <button class="btn full" onclick="verifyClose()">Back to chat</button>`);
+  try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+  setTimeout(verifyClose, 1800);
+}
+function verifyClose() { if (tg && tg.close) { try { tg.close(); return; } catch (e) {} } WV = null; go("balances"); }
 
 function editUsername() {
   haptic();
@@ -2761,6 +2832,7 @@ function needOnboard() {
 }
 function afterMe() {
   setAcct();
+  if (tab === "verify") return;
   if (needOnboard()) { tab = "onboard"; onboard(); return; }
   if (tab === "balances" && cache["/api/balances"]) renderBalances(cache["/api/balances"], false);
 }
