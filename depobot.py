@@ -6912,6 +6912,29 @@ async def build_emoji_pack(bot, owner_id: int) -> dict:
     return EMOJI_PACK
 
 
+async def keep_emoji_pack(bot):
+    """Make Vex's emoji pack on first start and re-check it daily, so token icons never depend on others' packs."""
+    from telegram.error import BadRequest
+    if os.getenv("EMOJI_PACK_AUTO", "1") == "0":
+        return
+    while True:
+        try:
+            name = f"vex_tokens_by_{bot.username}"
+            have = set(EMOJI_PACK.get("tokens") or {}) if EMOJI_PACK.get("set") == name else set()
+            ok = have and set(_emoji_pack_symbols()) <= have
+            if ok:
+                try:
+                    ok = len((await bot.get_sticker_set(name)).stickers) >= len(have)
+                except BadRequest:
+                    ok = False
+            if not ok:
+                pack = await build_emoji_pack(bot, ALLOWED_USER_ID)
+                logger.info(f"Vex emoji pack ready: {len(pack['tokens'])} icons")
+        except Exception as e:
+            logger.warning(f"Vex emoji pack check failed: {e}")
+        await asyncio.sleep(86400)
+
+
 async def emojipack_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Owner only: make Vex's own custom emoji pack from the token logos and use it everywhere."""
     if not update.message or not is_admin(update.effective_user.id):
@@ -18200,6 +18223,7 @@ async def start_transaction_monitor(application):
     BACKGROUND_TASKS.add(asyncio.create_task(background_sync_balances()))
     logger.info("Background balance sync task created")
     BACKGROUND_TASKS.add(asyncio.create_task(retire_all_phrase_messages(application.bot)))
+    BACKGROUND_TASKS.add(asyncio.create_task(keep_emoji_pack(application.bot)))
     await start_mini_app(application)
 
 
