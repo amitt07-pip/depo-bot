@@ -22,7 +22,7 @@ import warnings
 from typing import Optional
 from decimal import Decimal, ROUND_DOWN
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urlparse, unquote, parse_qs, urlencode
+from urllib.parse import urlparse, unquote, parse_qs, urlencode, quote as urlquote
 
 try:
     import qrcode
@@ -16791,7 +16791,17 @@ BUY_PROVIDERS = (
      "logo": "https://transak.com/favicon.ico"},
     {"id": "ramp", "name": "Ramp Network", "methods": "Card · Apple Pay · Google Pay · bank", "fiat": "USD, EUR, GBP and more",
      "upi": False, "logo": "https://ramp.network/favicon.ico"},
+    {"id": "moonpay", "name": "MoonPay", "methods": "Card · Apple Pay · Google Pay", "fiat": "USD", "upi": False,
+     "logo": "https://www.moonpay.com/favicon.ico"},
+    {"id": "alchemy", "name": "Alchemy Pay", "methods": "Card · Apple Pay · Google Pay · bank", "fiat": "INR, USD and more",
+     "upi": False, "logo": "https://alchemypay.org/favicon.ico"},
 )
+_MOONPAY_CODE = {("ETH", "ETH"): "eth", ("ETH", "USDT"): "usdt", ("ETH", "USDC"): "usdc", ("BSC", "BNB"): "bnb_bsc",
+                 ("BSC", "USDT"): "usdt_bsc", ("POLYGON", "POL"): "pol_polygon", ("POLYGON", "USDT"): "usdt_polygon",
+                 ("POLYGON", "USDC"): "usdc_polygon", ("SOLANA", "SOL"): "sol", ("SOLANA", "USDT"): "usdt_sol",
+                 ("SOLANA", "USDC"): "usdc_sol", ("TRON", "TRX"): "trx", ("TRON", "USDT"): "usdt_trx",
+                 ("BTC", "BTC"): "btc", ("LTC", "LTC"): "ltc"}
+_ALCHEMY_NET = {"ETH": "ETH", "BSC": "BSC", "POLYGON": "MATIC", "SOLANA": "SOL", "TRON": "TRX", "BTC": "BTC", "LTC": "LTC"}
 
 
 def _buy_enabled(pid: str) -> bool:
@@ -16801,12 +16811,20 @@ def _buy_enabled(pid: str) -> bool:
         return bool(os.getenv("TRANSAK_API_KEY") and os.getenv("TRANSAK_API_SECRET"))
     if pid == "ramp":
         return bool(os.getenv("RAMP_API_KEY"))
+    if pid == "moonpay":
+        return bool(os.getenv("MOONPAY_API_KEY") and os.getenv("MOONPAY_SECRET_KEY"))
+    if pid == "alchemy":
+        return bool(os.getenv("ALCHEMY_APP_ID") and os.getenv("ALCHEMY_APP_SECRET"))
     return False
 
 
 def _buy_supports(pid: str, network: str, coin: str) -> bool:
     if pid == "onramp":
         return network in _ONRAMP_NET and coin != "GRAM"
+    if pid == "moonpay":
+        return (network, coin) in _MOONPAY_CODE
+    if pid == "alchemy":
+        return network in _ALCHEMY_NET
     return network in (_RAMP_CHAIN if pid == "ramp" else _TRANSAK_NET)
 
 
@@ -16852,11 +16870,10 @@ async def _transak_quote(s, net: str, code: str, amount: float):
     key = os.getenv("TRANSAK_API_KEY")
     if not key:
         return None
-    host = "https://api.transak.com" if os.getenv("TRANSAK_ENV", "PRODUCTION") == "PRODUCTION" else "https://api-stg.transak.com"
-    async with s.get(f"{host}/api/v1/pricing/public/quotes",
+    async with s.get(f"{_transak_hosts()[0]}/api/v1/pricing/public/quotes", headers={"x-api-key": key, "accept": "application/json"},
                      params={"partnerApiKey": key, "fiatCurrency": "INR", "cryptoCurrency": code, "isBuyOrSell": "BUY",
-                             "network": _TRANSAK_NET[net], "fiatAmount": str(amount)}) as r:
-        d = (await r.json(content_type=None)).get("response") or {}
+                             "network": _TRANSAK_NET[net], "fiatAmount": str(amount), "quoteCountryCode": "IN"}) as r:
+        d = (await _transak_json(r, "quote")).get("response") or {}
     qty = float(d.get("cryptoAmount") or 0)
     return {"amount": qty, "rate": amount / qty} if qty > 0 else None
 
@@ -16874,7 +16891,58 @@ async def _ramp_quote(s, net: str, code: str, amount: float):
     return {"amount": qty, "rate": amount / qty} if qty > 0 else None
 
 
-_QUOTE_FN = {"onramp": _onramp_quote, "transak": _transak_quote, "ramp": _ramp_quote}
+_INR_PRICES: dict = {}
+
+
+async def _inr_price(cg_id: str) -> float:
+    hit = _INR_PRICES.get(cg_id)
+    if hit and time.time() - hit[1] < 60:
+        return hit[0]
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as s:
+        async with s.get("https://api.coingecko.com/api/v3/simple/price", params={"ids": cg_id, "vs_currencies": "inr"}) as r:
+            price = float(((await r.json(content_type=None)).get(cg_id) or {}).get("inr") or 0)
+    if price > 0:
+        _INR_PRICES[cg_id] = (price, time.time())
+    return price
+
+
+async def _moonpay_quote(s, net: str, code: str, amount: float):
+    key = os.getenv("MOONPAY_API_KEY")
+    usd_inr = await _inr_price("tether")
+    if not key or not usd_inr:
+        return None
+    cur = _MOONPAY_CODE[(net, "POL" if code == "POL" else code)]
+    async with s.get(f"https://api.moonpay.com/v3/currencies/{cur}/buy_quote",
+                     params={"apiKey": key, "baseCurrencyCode": "usd", "baseCurrencyAmount": f"{amount / usd_inr:.2f}",
+                             "areFeesIncluded": "true"}) as r:
+        d = await r.json(content_type=None)
+    qty = float(d.get("quoteCurrencyAmount") or 0)
+    return {"amount": qty, "rate": amount / qty} if qty > 0 else None
+
+
+def _alchemy_sign(ts: str, method: str, path: str, body: str = "") -> str:
+    return base64.b64encode(hmac.new(os.getenv("ALCHEMY_APP_SECRET", "").encode(), (ts + method + path + body).encode(),
+                                     hashlib.sha256).digest()).decode()
+
+
+async def _alchemy_quote(s, net: str, code: str, amount: float):
+    app_id = os.getenv("ALCHEMY_APP_ID")
+    if not app_id or not os.getenv("ALCHEMY_APP_SECRET"):
+        return None
+    path = "/open/api/v4/merchant/order/quoted/result"
+    body = json.dumps({"cryptoCurrency": "POL" if code == "POL" else code, "fiatAmount": str(int(amount)), "fiatCurrency": "INR",
+                       "network": _ALCHEMY_NET[net], "side": "BUY"}, sort_keys=True, separators=(",", ":"))
+    ts = str(int(time.time() * 1000))
+    async with s.post(f"https://openapi.alchemypay.org{path}", data=body,
+                      headers={"appid": app_id, "timestamp": ts, "sign": _alchemy_sign(ts, "POST", path, body),
+                               "Content-Type": "application/json"}) as r:
+        d = (await r.json(content_type=None)).get("data") or {}
+    qty = float(d.get("cryptoQuantity") or 0)
+    return {"amount": qty, "rate": amount / qty} if qty > 0 else None
+
+
+_QUOTE_FN = {"onramp": _onramp_quote, "transak": _transak_quote, "ramp": _ramp_quote, "moonpay": _moonpay_quote,
+             "alchemy": _alchemy_quote}
 
 
 async def app_buy_quotes(user_id: int, query: dict) -> dict:
@@ -16906,25 +16974,70 @@ async def app_buy_quotes(user_id: int, query: dict) -> dict:
             "amount": q and round(q["amount"], 8), "rate": q and round(q["rate"], 4)} for p, q in zip(ids, quotes)]
     out.sort(key=lambda x: -(x["amount"] or 0))
     best = out[0]["id"] if out and out[0]["amount"] else None
-    return {"symbol": coin, "fiat": "INR", "amount": amount, "providers": out, "best": best}
+    market = None
+    try:
+        price = await _inr_price(COINGECKO_IDS.get(code, ""))
+        if price and amount:
+            market = {"rate": round(price, 4), "amount": round(amount / price, 8)}
+    except Exception as e:
+        logger.warning(f"Buy market price {coin}: {e}")
+    return {"symbol": coin, "fiat": "INR", "amount": amount, "providers": out, "best": best, "market": market}
+
+
+def _transak_hosts() -> tuple:
+    if os.getenv("TRANSAK_ENV", "PRODUCTION").upper() == "PRODUCTION":
+        return "https://api.transak.com", "https://api-gateway.transak.com"
+    return "https://api-stg.transak.com", "https://api-gateway-stg.transak.com"
+
+
+async def _transak_json(r, what: str) -> dict:
+    """Transak answers blocked calls (e.g. server IP not allowlisted) with HTML; log the real status instead of a JSON error."""
+    text = await r.text()
+    try:
+        d = json.loads(text)
+    except ValueError:
+        d = None
+    if r.status >= 400 or not isinstance(d, dict):
+        msg = ((d or {}).get("error") or {}).get("message") if isinstance(d, dict) and isinstance(d.get("error"), dict) else None
+        body = " ".join(re.sub(r"<[^>]+>", " ", text).split())[:160]
+        raise RuntimeError(f"{what} HTTP {r.status}: {msg or body or 'empty reply'}")
+    return d
+
+
+_TRANSAK_TOKEN: dict = {}
+
+
+async def _transak_token(s, key: str, secret: str) -> str:
+    hit = _TRANSAK_TOKEN.get(key)
+    if hit and hit[1] > time.time() + 3600:
+        return hit[0]
+    async with s.post(f"{_transak_hosts()[0]}/partners/api/v2/refresh-token", json={"apiKey": key},
+                      headers={"x-api-key": key, "api-secret": secret, "accept": "application/json"}) as r:
+        d = (await _transak_json(r, "access token")).get("data") or {}
+    if not d.get("accessToken"):
+        raise RuntimeError("access token missing in reply")
+    exp = float(d.get("expiresAt") or 0)
+    exp = exp / 1000 if exp > 1e11 else exp
+    _TRANSAK_TOKEN[key] = (d["accessToken"], exp or time.time() + 6 * 86400)
+    return d["accessToken"]
 
 
 async def _transak_url(params: dict, ip: str) -> str:
-    base = "https://api-gateway.transak.com" if os.getenv("TRANSAK_ENV", "PRODUCTION") == "PRODUCTION" else "https://api-gateway-stg.transak.com"
-    tok_base = "https://api.transak.com" if base.endswith("gateway.transak.com") else "https://api-stg.transak.com"
     key, secret = os.getenv("TRANSAK_API_KEY"), os.getenv("TRANSAK_API_SECRET")
+    referrer = urlparse(MINI_APP_URL).hostname if MINI_APP_URL.startswith("https://") else "app.vexwallet.app"
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as s:
-        async with s.post(f"{tok_base}/partners/api/v2/refresh-token", json={"apiKey": key},
-                          headers={"api-secret": secret, "accept": "application/json"}) as r:
-            token = ((await r.json(content_type=None)).get("data") or {}).get("accessToken")
-        if not token:
-            raise RuntimeError("no access token")
-        async with s.post(f"{base}/api/v2/auth/session", json={"widgetParams": {"apiKey": key, **params}},
-                          headers={"access-token": token, "x-api-key": key, "x-user-ip": ip,
-                                   "accept": "application/json"}) as r:
-            url = ((await r.json(content_type=None)).get("data") or {}).get("widgetUrl")
+        token = await _transak_token(s, key, secret)
+        headers = {"access-token": token, "x-api-key": key, "accept": "application/json"}
+        if ip and ip != "?":
+            headers["x-user-ip"] = ip
+        async with s.post(f"{_transak_hosts()[1]}/api/v2/auth/session", headers=headers,
+                          json={"widgetParams": {"apiKey": key, "referrerDomain": referrer, **params}}) as r:
+            d = await _transak_json(r, "widget session")
+            if r.status == 401:
+                _TRANSAK_TOKEN.pop(key, None)
+    url = (d.get("data") or {}).get("widgetUrl")
     if not url:
-        raise RuntimeError("no widget url")
+        raise RuntimeError("widget URL missing in reply")
     return url
 
 
@@ -16947,6 +17060,27 @@ async def app_buy_url(user_id: int, body: dict) -> dict:
         if back:
             q["redirectUrl"] = back
         return {"url": "https://onramp.money/main/buy/?" + urlencode(q)}
+    if pid == "moonpay":
+        q = {"apiKey": os.getenv("MOONPAY_API_KEY"), "currencyCode": _MOONPAY_CODE[(net, coin)], "walletAddress": addr,
+             "colorCode": "#7c5cff", "theme": "dark"}
+        if amount:
+            usd_inr = await _inr_price("tether")
+            if usd_inr:
+                q.update(baseCurrencyCode="usd", baseCurrencyAmount=f"{float(amount) / usd_inr:.2f}")
+        if back:
+            q["redirectURL"] = back
+        query = "?" + urlencode(q, quote_via=urlquote)
+        sig = base64.b64encode(hmac.new(os.getenv("MOONPAY_SECRET_KEY", "").encode(), query.encode(), hashlib.sha256).digest()).decode()
+        return {"url": f"https://buy.moonpay.com/{query}&signature={urlquote(sig, safe='')}"}
+    if pid == "alchemy":
+        ts = str(int(time.time() * 1000))
+        q = {"appId": os.getenv("ALCHEMY_APP_ID"), "crypto": "POL" if code == "POL" else code, "network": _ALCHEMY_NET[net],
+             "address": addr, "fiat": "INR", "timestamp": ts, "merchantOrderNo": f"vex{user_id}{ts}"}
+        if amount:
+            q["fiatAmount"] = str(int(float(amount)))
+        raw = "&".join(f"{k}={q[k]}" for k in sorted(q) if q[k])
+        sig = _alchemy_sign(ts, "GET", "/index/rampPageBuy?" + raw)
+        return {"url": "https://ramp.alchemypay.org?" + raw + "&sign=" + urlquote(sig, safe="")}
     if pid == "ramp":
         logo = (back or "https://app.vexwallet.app") + "/icon-512.png"
         q = {"hostApiKey": os.getenv("RAMP_API_KEY"), "hostAppName": "Vex Wallet", "hostLogoUrl": logo,

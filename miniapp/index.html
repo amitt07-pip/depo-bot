@@ -70,6 +70,7 @@ background:rgba(11,13,18,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter
 .bbest{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;margin-bottom:5px;padding:3px 8px 3px 6px;border-radius:999px;background:rgba(22,199,132,.16);color:#16c784;font-size:11px;font-weight:800;line-height:1}.bbest svg.i{width:11px;height:11px}
 .bprov .sub span{white-space:normal}.bq{text-align:right;flex:none;max-width:46%}.bq b{display:block;font-size:15px;font-variant-numeric:tabular-nums}.bq small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .bq .spin{width:16px;height:16px}
+.bmkt{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 2px 10px;font-size:13px;color:var(--muted)}.bmkt:empty{display:none}.bmkt b{color:var(--text,#fff);font-variant-numeric:tabular-nums}
 .tag.upi{background:rgba(52,211,153,.14);color:#34d399}
 .bcoin{text-align:center;padding:6px 0 4px}.bcoin .logo{margin:0 auto}
 .bcoin h2{margin:10px 0 2px;font-size:22px}.bcoin .hint{margin:0}
@@ -1812,6 +1813,7 @@ async function buy() {
       <div class="bchips">${[500, 1000, 2000, 5000].map(v => `<button class="chip" onclick="haptic();BUY.amt='${v}';document.getElementById('bamt').value='${v}';buyQuotes(0)">₹${v.toLocaleString("en-IN")}</button>`).join("")}</div>
       ` : ""}
     <div class="section"><span>Choose a provider</span></div>
+    <div class="bmkt" id="bmkt"></div>
     <div class="list provs" id="bprovs">${provs}</div>
     <div class="note">${ic("shield")}<span>The provider handles payment, KYC and limits, and Vex never sees your card or bank details. The ${esc(a.symbol)} is sent to your Vex address on ${esc(a.network_name)}. Rates are estimates; the final amount is shown at checkout.</span></div>`);
   buyQuotes(0);
@@ -1842,6 +1844,8 @@ async function buyQuotes(delay) {
     if (seq !== BUY.seq || !box || !BUY.sel || BUY.sel[0] !== symbol) return;
     const order = q.providers.map(x => x.id), P = Object.fromEntries(((cache["/api/buy/options"] || {}).providers || []).map(p => [p.id, p]));
     box.innerHTML = buyRows(order.map(id => P[id]).filter(Boolean), q, symbol);
+    const mk = document.getElementById("bmkt"), m = q.market;
+    if (mk) mk.innerHTML = m ? `<span>Market price</span><b>1 ${esc(symbol)} ≈ ₹${Number(m.rate).toLocaleString("en-IN", {maximumFractionDigits: 2})}</b><span>₹${Number(q.amount).toLocaleString("en-IN")} ≈ ${Number(m.amount).toLocaleString("en-IN", {maximumFractionDigits: m.amount >= 1 ? 4 : 8})} ${esc(symbol)} before fees</span>` : "";
   }, delay || 0);
 }
 async function buyGo(id, el) {
