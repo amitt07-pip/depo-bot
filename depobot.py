@@ -3001,10 +3001,57 @@ _CHART_CACHE: dict = {}
 _CHART_INFLIGHT: dict = {}
 
 
-async def market_chart(asset: str, rng: str) -> list:
-    """[[ms, usd], ...] for an asset over a range from CoinGecko, cached; stale data if the API fails."""
+_MARKET_CACHE: dict = {}
+_MARKET_LOCK = asyncio.Lock()
+
+
+async def market_list() -> list:
+    """Top 100 coins by market cap from CoinGecko (USD), with a 7-day sparkline; cached 90 s, stale on errors."""
+    hit = _MARKET_CACHE.get("top")
+    if hit and time.time() - hit[1] < 90:
+        return hit[0]
+    async with _MARKET_LOCK:
+        hit = _MARKET_CACHE.get("top")
+        if hit and time.time() - hit[1] < 90:
+            return hit[0]
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get("https://api.coingecko.com/api/v3/coins/markets",
+                                       params={"vs_currency": "usd", "order": "market_cap_desc", "per_page": "100",
+                                               "page": "1", "sparkline": "true", "price_change_percentage": "24h"},
+                                       timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                    if resp.status != 200:
+                        raise RuntimeError(f"CoinGecko markets HTTP {resp.status}")
+                    data = await resp.json()
+            out = []
+            for c in data:
+                if not c.get("id") or not c.get("current_price"):
+                    continue
+                sp = [v for v in ((c.get("sparkline_in_7d") or {}).get("price") or []) if v]
+                sp = sp[::max(1, len(sp) // 42)]
+                sym, name = (c.get("symbol") or "").upper(), c.get("name") or ""
+                if c["id"] == "the-open-network":
+                    sym, name = "GRAM", "GRAM (prev. TON)"
+                out.append({"id": c["id"], "symbol": sym, "name": name, "image": c.get("image") or "",
+                            "rank": c.get("market_cap_rank"), "price": c["current_price"],
+                            "change_24h": c.get("price_change_percentage_24h"),
+                            "market_cap": c.get("market_cap"), "volume": c.get("total_volume"),
+                            "high_24h": c.get("high_24h"), "low_24h": c.get("low_24h"), "ath": c.get("ath"),
+                            "ath_change": c.get("ath_change_percentage"),
+                            "circulating": c.get("circulating_supply"), "max_supply": c.get("max_supply"),
+                            "spark": [round(v, 10) for v in sp]})
+            if out:
+                _MARKET_CACHE["top"] = (out, time.time())
+            return out or (hit[0] if hit else [])
+        except Exception as e:
+            logger.warning(f"Market list: {e}")
+            return hit[0] if hit else []
+
+
+async def market_chart(asset: str, rng: str, cg_id: str = None) -> list:
+    """[[ms, usd], ...] for an asset (or CoinGecko id) over a range, cached; stale data if the API fails."""
     asset = "TON" if str(asset).upper() in ("GRAM", "TONCOIN") else str(asset).upper()
-    cg_id = COINGECKO_IDS.get(asset)
+    cg_id = cg_id if cg_id and re.fullmatch(r"[a-z0-9-]{1,80}", cg_id) else COINGECKO_IDS.get(asset)
     if not cg_id or rng not in CHART_RANGES:
         return []
     days, ttl = CHART_RANGES[rng]
@@ -16206,13 +16253,25 @@ class MiniAppAPI:
     async def chart(user_id: int, query: dict) -> dict:
         rng = query.get("range") if query.get("range") in CHART_RANGES else "1d"
         code, symbol, rate = await user_money(user_id)
-        pts = await market_chart(query.get("symbol", ""), rng)
+        pts = await market_chart(query.get("symbol", ""), rng, query.get("id"))
         r = float(rate or 1)
         out = [[t, round(v * r, 10)] for t, v in pts]
         vals = [v for _, v in out]
         return {"range": rng, "currency": code, "symbol": symbol, "points": out,
                 "high": max(vals) if vals else None, "low": min(vals) if vals else None,
                 "change": round((vals[-1] / vals[0] - 1) * 100, 2) if len(vals) > 1 and vals[0] else None}
+
+    @staticmethod
+    async def market(user_id: int, query: dict) -> dict:
+        code, symbol, rate = await user_money(user_id)
+        r = float(rate or 1)
+        money = ("price", "market_cap", "volume", "high_24h", "low_24h", "ath")
+        coins = [{**c, **{k: c[k] * r for k in money if c.get(k) is not None}, "spark": [v * r for v in c["spark"]]}
+                 for c in await market_list()]
+        buy = sorted({s for coins_ in BUY_ASSETS.values() for s in coins_}) if any(
+            _buy_enabled(p["id"]) for p in BUY_PROVIDERS) else []
+        held = sorted(set(COINGECKO_IDS.values()))
+        return {"currency": code, "symbol": symbol, "coins": coins, "buy": buy, "wallet": held}
 
     @staticmethod
     async def tokens(user_id: int, query: dict) -> dict:

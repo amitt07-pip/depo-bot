@@ -51,6 +51,20 @@ background:rgba(11,13,18,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter
 .bhero{display:flex;gap:12px;align-items:center;padding:16px;border-radius:18px;margin:4px 0 14px;background:linear-gradient(135deg,rgba(123,108,255,.18),rgba(45,212,191,.12));border:1px solid var(--line)}
 .bhero b{width:44px;height:44px;flex:none;border-radius:14px;display:grid;place-items:center;background:rgba(123,108,255,.25)}
 .bhero div{font-size:13px;color:var(--muted);line-height:1.45}.bhero strong{display:block;color:var(--text);font-size:15px;margin-bottom:2px}
+.mfil{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:2px -16px 10px;padding:0 16px}.mfil::-webkit-scrollbar{display:none}
+.mfil button{flex:none;border:1px solid var(--line);background:var(--card);color:var(--muted);padding:8px 14px;border-radius:999px;font-weight:700;font-size:13px;display:flex;gap:6px;align-items:center;transition:.15s}
+.mfil button.on{background:var(--text);color:var(--bg);border-color:var(--text)}.mfil svg.i{width:14px;height:14px}
+.mhead{display:flex;justify-content:space-between;color:var(--dim);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;padding:0 14px 6px}
+.mrow{gap:10px}.mrow .mrk{width:18px;flex:none;color:var(--dim);font-size:11px;font-weight:700;text-align:center}
+.mlogo{width:36px;height:36px;border-radius:50%;flex:none;background:var(--card2);object-fit:cover}
+.mrow .grow{min-width:0}.mrow .name{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px}.mrow .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mspark{width:72px;height:30px;flex:none}.mspark path{fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.mrow .r{text-align:right;min-width:84px}.mrow .r b{display:block;font-size:14px;font-variant-numeric:tabular-nums}
+.mchg{display:inline-block;margin-top:3px;padding:2px 7px;border-radius:7px;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.mchg.pos{background:rgba(22,199,132,.14);color:#16c784}.mchg.neg{background:rgba(234,57,67,.14);color:#ea3943}
+.mfav{border:0;background:transparent;color:var(--dim);padding:6px;display:grid;place-items:center}.mfav.on{color:#f5b70a}.mfav.on svg.i{fill:currentColor}
+.mlogo.big{width:56px;height:56px}
+@media(max-width:380px){.mspark{display:none}}
 .tag.upi{background:rgba(52,211,153,.14);color:#34d399}
 .bcoin{text-align:center;padding:6px 0 4px}.bcoin .logo{margin:0 auto}
 .bcoin h2{margin:10px 0 2px;font-size:22px}.bcoin .hint{margin:0}
@@ -138,7 +152,7 @@ background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2
 .qchips button{flex:none;display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 10px 6px 6px;font-weight:700;font-size:12px}
 .qchips img{width:20px;height:20px;border-radius:50%}
 /* nav */
-.tabs{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);padding:6px 8px calc(6px + env(safe-area-inset-bottom));
+.tabs{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);padding:6px 8px calc(6px + env(safe-area-inset-bottom));
 background:rgba(14,16,22,.94);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-top:1px solid var(--line);z-index:5}
 .side-brand{display:none}
 .tab{border:0;background:transparent;color:var(--dim);padding:7px 0;border-radius:12px;font-weight:600;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:4px}
@@ -701,9 +715,8 @@ document.querySelector("#boot .vxbox").innerHTML = vxMark("bt");
 <nav class="tabs">
   <div class="side-brand brand"><i>V</i><span class="wm">Vex<small>WALLET</small></span></div>
   <button class="tab on" data-tab="balances" data-ic="wallet">Wallet</button>
-  <button class="tab" data-tab="send" data-ic="send">Send</button>
-  <button class="tab" data-tab="swap" data-ic="swap">Swap</button>
-  <button class="tab" data-tab="history" data-ic="clock">Activity</button>
+  <button class="tab" data-tab="market" data-ic="market">Market</button>
+  <button class="tab" data-tab="history" data-ic="clock">History</button>
   <button class="tab" data-tab="more" data-ic="gear">Settings</button>
 </nav>
 <div class="pinpad" id="pinpad" role="dialog" aria-modal="true" aria-labelledby="pinTitle"><div class="pglow"></div>
@@ -726,6 +739,8 @@ document.querySelector("#boot .vxbox").innerHTML = vxMark("bt");
 <script>
 const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
+  market: '<path d="M3 17l5.5-5.5 4 4L21 7"/><path d="M15 7h6v6"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   card: '<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M2.5 10h19M6.5 15h4"/>',
   del: '<path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M17 9.5l-5 5M12 9.5l5 5"/>',
   wallet: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18"/><path d="M16 15h2"/><path d="M6 6V5a2 2 0 0 1 2-2h9"/>',
@@ -1411,7 +1426,8 @@ async function loadChart(sym, rng) {
   let d = hit && Date.now() - hit.t < 60000 ? hit.d : null;
   if (!d) {
     box.classList.add("ld");
-    try { d = await api(`/api/chart?symbol=${encodeURIComponent(sym)}&range=${rng}`, true); CH.cache[key] = {d, t: Date.now()}; }
+    const q = sym.startsWith("id:") ? "id=" + encodeURIComponent(sym.slice(3)) : "symbol=" + encodeURIComponent(sym);
+    try { d = await api(`/api/chart?${q}&range=${rng}`, true); CH.cache[key] = {d, t: Date.now()}; }
     catch (e) { d = {points: []}; }
   }
   if (CH.sym !== sym || CH.range !== rng || !document.getElementById("chart")) return;
@@ -1670,6 +1686,92 @@ async function deposit() {
         ${w.note ? `<div class="ok">${esc(w.note)}</div>` : ""}</div>`;
   } catch (e) { fail(e); }
 }
+// ---------- Market: top coins with sparklines, coin pages with live charts (CoinGecko)
+const MK = {f: "all", q: "", open: null, d: null, fav: (() => { try { return JSON.parse(localStorage.getItem("vex_fav") || "[]"); } catch (e) { return []; } })()};
+const compact = v => v == null ? "—" : cur.symbol + Number(v).toLocaleString("en-US", {notation: "compact", maximumFractionDigits: 2});
+const supply = (v, s) => v == null ? "—" : Number(v).toLocaleString("en-US", {notation: "compact", maximumFractionDigits: 2}) + " " + s;
+function spark(pts) {
+  if (!pts || pts.length < 2) return '<svg class="mspark"></svg>';
+  const lo = Math.min(...pts), hi = Math.max(...pts), sp = hi - lo || 1, W = 72, H = 30;
+  const d = pts.map((v, i) => (i ? "L" : "M") + (i / (pts.length - 1) * W).toFixed(1) + "," + (2 + (1 - (v - lo) / sp) * (H - 4)).toFixed(1)).join("");
+  return `<svg class="mspark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${d}" stroke="${pts[pts.length - 1] >= pts[0] ? "#16c784" : "#ea3943"}"/></svg>`;
+}
+const chg = c => c == null ? '<span class="mchg">—</span>' : `<span class="mchg ${c >= 0 ? "pos" : "neg"}">${pct(c)}</span>`;
+async function market() {
+  if (!cache["/api/market"]) view.innerHTML = page("Market", null, skeleton(8));
+  let d;
+  const fresh = !cache["/api/market"] || Date.now() - (MK.t || 0) > 60000;
+  try { d = await api("/api/market", fresh); } catch (e) { return fail(e); }
+  if (fresh) MK.t = Date.now();
+  if (tab !== "market") return;
+  MK.d = d;
+  const c = MK.open && d.coins.find(x => x.id === MK.open);
+  if (c) return marketCoin(c);
+  MK.open = null; marketList();
+}
+function marketList() {
+  const d = MK.d; if (!d) return;
+  document.body.classList.remove("wide");
+  const q = MK.q.trim().toLowerCase();
+  let rows = d.coins.filter(c => !q || c.symbol.toLowerCase().includes(q) || c.name.toLowerCase().includes(q));
+  if (MK.f === "fav") rows = rows.filter(c => MK.fav.includes(c.id));
+  if (MK.f === "vex") rows = rows.filter(c => d.wallet.includes(c.id));
+  if (MK.f === "up") rows = rows.filter(c => c.change_24h > 0).sort((a, b) => b.change_24h - a.change_24h);
+  if (MK.f === "down") rows = rows.filter(c => c.change_24h < 0).sort((a, b) => a.change_24h - b.change_24h);
+  const F = [["all", "All"], ["fav", "Favorites", "star"], ["vex", "In Vex"], ["up", "Gainers"], ["down", "Losers"]];
+  const keep = document.activeElement && document.activeElement.id === "mq";
+  view.innerHTML = page("Market", null, `
+    <input id="mq" class="search" placeholder="Search coins" value="${esc(MK.q)}" oninput="MK.q=this.value;marketList()" autocomplete="off" spellcheck="false">
+    <div class="mfil">${F.map(([k, t, i]) => `<button class="${MK.f === k ? "on" : ""}" onclick="haptic();MK.f='${k}';marketList()">${i ? ic(i) : ""}${t}</button>`).join("")}</div>
+    <div class="mhead"><span>Coin</span><span>Price · 24h</span></div>
+    <div class="list">${rows.map(c => `<button class="item mrow" onclick="mkOpen('${esc(c.id)}')">
+      <span class="mrk">${c.rank || ""}</span><img class="mlogo" src="${esc(c.image)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+      <div class="grow"><div class="name">${esc(c.symbol)}</div><div class="sub">${compact(c.market_cap)}</div></div>
+      ${spark(c.spark)}<div class="r"><b>${price(c.price)}</b>${chg(c.change_24h)}</div></button>`).join("")
+      || `<div class="empty">${MK.f === "fav" && !q ? "Tap ☆ on a coin to add it to Favorites." : d.coins.length ? "No coin found." : "Market data isn't available right now."}</div>`}</div>
+    <div class="hint" style="text-align:center;margin-top:12px">Prices by CoinGecko</div>`);
+  if (keep) { const el = document.getElementById("mq"); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+}
+function mkOpen(id) { haptic(); navLoad("Loading chart…"); MK.open = id; const c = MK.d.coins.find(x => x.id === id); if (c) marketCoin(c); scrollTo(0, 0); }
+function mkFav(id) {
+  haptic(); const i = MK.fav.indexOf(id); if (i < 0) MK.fav.push(id); else MK.fav.splice(i, 1);
+  try { localStorage.setItem("vex_fav", JSON.stringify(MK.fav)); } catch (e) {}
+  const b = document.getElementById("mfav"); if (b) b.classList.toggle("on", i < 0);
+  toast(i < 0 ? "Added to Favorites" : "Removed from Favorites");
+}
+function marketCoin(c) {
+  const d = MK.d, sym = "id:" + c.id;
+  setPath("/market/" + encodeURIComponent(c.id));
+  setBack(() => { setBack(null); MK.open = null; setPath("/market"); marketList(); scrollTo(0, 0); });
+  document.body.classList.add("wide");
+  const inVex = d.wallet.includes(c.id), canBuy = d.buy.includes(c.symbol);
+  const acts = [
+    canBuy && `<button class="act" onclick="BUY.q='${esc(c.symbol)}';go('buy')"><b>${ic("card")}</b>Buy</button>`,
+    inVex && `<button class="act" onclick="go('send')"><b>${ic("send")}</b>Send</button>`,
+    inVex && `<button class="act" onclick="depPreset=['${esc(c.symbol)}',null];go('deposit')"><b>${ic("receive")}</b>Receive</button>`,
+    inVex && `<button class="act" onclick="go('swap')"><b>${ic("swap")}</b>Swap</button>`].filter(Boolean).join("");
+  const kv = (k, v) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`;
+  view.innerHTML = `<div class="page-h"><a href="#" onclick="goBack();return false">${ic("back")}</a><h3>${esc(c.symbol)}</h3>
+      <span style="flex:1"></span>
+      <button id="mfav" class="mfav ${MK.fav.includes(c.id) ? "on" : ""}" onclick="mkFav('${esc(c.id)}')" aria-label="Favorite">${ic("star")}</button></div>
+    <div class="tgrid"><div class="tmain"><div class="ahead"><img class="mlogo big" src="${esc(c.image)}" alt="">
+      <div class="bal">${esc(c.name)}</div><div class="bv">${esc(c.symbol)}${c.rank ? ` · Rank #${c.rank}` : ""}${inVex ? " · in your Vex wallet" : ""}</div></div>
+    ${acts ? `<div class="acts">${acts}</div>` : ""}
+    <div class="mkt"><div class="mh"><div><small>${esc(c.symbol)} price</small><div class="mp" id="mp">${price(c.price)}</div>
+        <div class="mc ${c.change_24h == null ? "" : c.change_24h >= 0 ? "pos" : "neg"}" id="mc">${c.change_24h == null ? "—" : pct(c.change_24h)} <i>24h</i></div></div><div class="mt" id="mtip"></div></div>
+      <div class="chart ld" id="chart"><div class="csk"></div></div>
+      <div class="rng" id="mrng">${[["1d", "1D"], ["7d", "1W"], ["30d", "1M"], ["365d", "1Y"]].map(([r, t]) => `<button data-r="${r}" class="${r === CH.range ? "on" : ""}" onclick="haptic();loadChart('${esc(sym)}','${r}')">${t}</button>`).join("")}</div>
+      <div class="mstats"><div><small>Low</small><b id="mlo">—</b></div><div><small>High</small><b id="mhi">—</b></div><div><small>Change</small><b id="mch">—</b></div></div></div></div>
+    <div class="tside"><div class="section"><span>Market stats</span></div>
+    <div class="kvbox">${kv("Market cap", compact(c.market_cap))}${kv("24h volume", compact(c.volume))}
+      ${kv("24h high", c.high_24h != null ? price(c.high_24h) : "—")}${kv("24h low", c.low_24h != null ? price(c.low_24h) : "—")}
+      ${kv("All-time high", c.ath != null ? `${price(c.ath)} <span class="${c.ath_change >= 0 ? "pos" : "neg"}" style="font-size:12px">${c.ath_change != null ? pct(c.ath_change) : ""}</span>` : "—")}
+      ${kv("Circulating supply", supply(c.circulating, esc(c.symbol)))}${kv("Max supply", c.max_supply ? supply(c.max_supply, esc(c.symbol)) : "∞")}</div>
+    <div class="hint" style="margin-top:10px">Prices by CoinGecko. Not financial advice.</div></div></div>`;
+  CH.unit = c.price; CH.c24 = c.change_24h;
+  loadChart(sym, CH.range);
+}
+
 // ---------- Buy crypto through providers (UPI, card, bank); the coins go to the user's own address
 const BUY = {sel: null, q: "", amt: ""};
 const PROV_BG = {onramp: "linear-gradient(135deg,#2563eb,#4f46e5)", transak: "linear-gradient(135deg,#0ea5e9,#2563eb)", ramp: "linear-gradient(135deg,#21bf73,#0f9d58)"};
@@ -2766,7 +2868,7 @@ function swPoll() {
 
 
 // ---------- URL per screen
-const ROUTES = {balances: "/", send: "/send", swap: "/swap", buy: "/buy", deposit: "/receive", history: "/activity", more: "/settings"};
+const ROUTES = {balances: "/", send: "/send", swap: "/swap", buy: "/buy", market: "/market", deposit: "/receive", history: "/activity", more: "/settings"};
 let routing = false, assetView = false, pendingToken = null;
 function setPath(p, replace) {
   if (routing) return;
@@ -2783,6 +2885,7 @@ function applyPath() {
       case "send": go("send"); break;
       case "swap": go("swap"); break;
       case "buy": go("buy"); break;
+      case "market": MK.open = seg[1] || null; go("market"); break;
       case "receive": tab = ""; depPreset = seg[1] ? [seg[1].toUpperCase(), seg[2] ? seg[2].toUpperCase() : null] : null; go("deposit"); break;
       case "activity": go("history"); break;
       case "gifts": homeSeg = "gifts"; go("balances"); break;
@@ -3143,7 +3246,7 @@ async function submitQuiz() {
 
 let NAVSEQ = 0;
 const NAV_MSG = {balances: "Fetching your balances…", send: "Fetching your balances…", swap: "Finding the best rates…",
-  deposit: "Loading your addresses…", history: "Loading your activity…", buy: "Finding providers…"};
+  deposit: "Loading your addresses…", history: "Loading your activity…", buy: "Finding providers…", market: "Loading markets…"};
 function navLoad(msg) {
   if (document.getElementById("boot")) return;
   const my = ++NAVSEQ, t0 = Date.now();
@@ -3180,7 +3283,8 @@ function go(t) {
   if (t !== "deposit") setPath(ROUTES[t]);
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   if (t !== "buy") BUY.sel = null;
-  ({balances, deposit, history: historyView, send, swap, more, buy})[t]();
+  if (t !== "market" || !routing) MK.open = null;
+  ({balances, deposit, history: historyView, send, swap, more, buy, market})[t]();
 }
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => go(b.dataset.tab));
 

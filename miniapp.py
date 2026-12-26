@@ -334,7 +334,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     app.router.add_get("/api/ext", ext_js)
     app.router.add_get("/privacy", legal_page)
     app.router.add_get("/terms", legal_page)
-    app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|tokens|login|signup|setup|verify|buy)(/[^?#]*)?}", index)
+    app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|tokens|login|signup|setup|verify|buy|market)(/[^?#]*)?}", index)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))
@@ -342,7 +342,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
                        ("addresses", "addresses"), ("swap/options", "swap_options"),
                        ("chart", "chart"), ("gifts", "gifts"), ("nfts", "nfts"),
                        ("tx/status", "tx_status"), ("swap/status", "swap_status"), ("tokens", "tokens"),
-                       ("send/resolve", "send_resolve"), ("withdraw/pending", "wd_pending"), ("buy/options", "buy_options")):
+                       ("send/resolve", "send_resolve"), ("withdraw/pending", "wd_pending"), ("buy/options", "buy_options"), ("market", "market")):
         if hasattr(api, name):
             app.router.add_get(f"/api/{path}", jget(getattr(api, name)))
     for path, name in (("settings", "settings"), ("wallets/generate", "generate"), ("send/review", "send_review"),
