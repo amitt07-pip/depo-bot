@@ -319,6 +319,14 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             app.router.add_post(f"/api/auth/{name.replace('telegram_login', 'telegram')}", auth_post(name, cookie))
     app.router.add_get("/", index)
     app.router.add_get("/logo/{sym}.png", logo)
+
+    async def provider_logo(request):
+        name = request.match_info["name"]
+        path = os.path.join(_HERE, "assets", "providers", f"{name}.png")
+        if not name.isalnum() or not os.path.exists(path):
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
+    app.router.add_get("/provider/{name}.png", provider_logo)
     app.router.add_get("/gift/{name}", gift_image)
     for path in _FILES:
         app.router.add_get(path, static_file)
@@ -342,7 +350,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
                        ("addresses", "addresses"), ("swap/options", "swap_options"),
                        ("chart", "chart"), ("gifts", "gifts"), ("nfts", "nfts"),
                        ("tx/status", "tx_status"), ("swap/status", "swap_status"), ("tokens", "tokens"),
-                       ("send/resolve", "send_resolve"), ("withdraw/pending", "wd_pending"), ("buy/options", "buy_options"), ("market", "market")):
+                       ("send/resolve", "send_resolve"), ("withdraw/pending", "wd_pending"), ("buy/options", "buy_options"), ("market", "market"), ("buy/quotes", "buy_quotes")):
         if hasattr(api, name):
             app.router.add_get(f"/api/{path}", jget(getattr(api, name)))
     for path, name in (("settings", "settings"), ("wallets/generate", "generate"), ("send/review", "send_review"),

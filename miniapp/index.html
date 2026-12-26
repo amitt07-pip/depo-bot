@@ -65,6 +65,11 @@ background:rgba(11,13,18,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter
 .mfav{border:0;background:transparent;color:var(--dim);padding:6px;display:grid;place-items:center}.mfav.on{color:#f5b70a}.mfav.on svg.i{fill:currentColor}
 .mlogo.big{width:56px;height:56px}
 @media(max-width:380px){.mspark{display:none}}
+.bprov{position:relative}.bprov.bwin{background:linear-gradient(90deg,rgba(22,199,132,.10),transparent 70%);box-shadow:inset 3px 0 0 #16c784}
+.plogo2{width:44px;height:44px;flex:none;border-radius:12px;object-fit:cover;background:#fff}
+.bbest{white-space:nowrap;margin-left:8px;padding:2px 8px;border-radius:999px;background:#16c784;color:#04140c;font-size:11px;font-weight:800;vertical-align:2px}
+.bprov .sub span{white-space:normal}.bq{text-align:right;flex:none;max-width:46%}.bq b{display:block;font-size:15px;font-variant-numeric:tabular-nums}.bq small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.bq .spin{width:16px;height:16px}
 .tag.upi{background:rgba(52,211,153,.14);color:#34d399}
 .bcoin{text-align:center;padding:6px 0 4px}.bcoin .logo{margin:0 auto}
 .bcoin h2{margin:10px 0 2px;font-size:22px}.bcoin .hint{margin:0}
@@ -1773,8 +1778,7 @@ function marketCoin(c) {
 }
 
 // ---------- Buy crypto through providers (UPI, card, bank); the coins go to the user's own address
-const BUY = {sel: null, q: "", amt: ""};
-const PROV_BG = {onramp: "linear-gradient(135deg,#2563eb,#4f46e5)", transak: "linear-gradient(135deg,#0ea5e9,#2563eb)", ramp: "linear-gradient(135deg,#21bf73,#0f9d58)"};
+const BUY = {sel: null, q: "", amt: "1000", seq: 0, timer: null};
 async function buy() {
   if (!cache["/api/buy/options"]) view.innerHTML = page("Buy crypto", null, skeleton(4));
   let d;
@@ -1799,21 +1803,46 @@ async function buy() {
     return;
   }
   const inr = a.providers.some(id => P[id] && P[id].upi);
-  const provs = a.providers.map(id => P[id]).filter(Boolean).map(p => `
-    <button class="item" onclick="buyGo('${esc(p.id)}', this)">
-      <div class="prov" style="background:${PROV_BG[p.id] || "var(--card3)"}">${esc(p.name[0])}</div>
-      <div class="grow"><div class="name">${esc(p.name)}</div>
-        <div class="sub">${p.upi ? '<span class="tag upi">UPI</span>' : ""}<span>${esc(p.methods)}</span></div></div>${ic("ext")}</button>`).join("");
+  const provs = buyRows(a.providers.map(id => P[id]).filter(Boolean), null, a.symbol);
   view.innerHTML = page(`Buy ${a.symbol}`, () => { BUY.sel = null; buy(); }, `
     <div class="bcoin">${logo(a.symbol, a.native ? null : a.network_symbol)}<h2>${esc(a.symbol)} <span class="tag">${esc(a.network_name)}</span></h2>
       <div class="hint">To your address <span class="mono">${esc(short(a.address, 6, 6))}</span></div></div>
     ${inr ? `<div class="section"><span>Amount (optional)</span></div>
-      <div class="bamt"><span>₹</span><input id="bamt" inputmode="decimal" placeholder="0" value="${esc(BUY.amt)}" oninput="BUY.amt=this.value.replace(/[^0-9.]/g,'');this.value=BUY.amt"></div>
-      <div class="bchips">${[500, 1000, 2000, 5000].map(v => `<button class="chip" onclick="haptic();BUY.amt='${v}';document.getElementById('bamt').value='${v}'">₹${v.toLocaleString("en-IN")}</button>`).join("")}</div>
-      <div class="hint" style="text-align:left">Used by UPI providers. You can change it on the next screen.</div>` : ""}
+      <div class="bamt"><span>₹</span><input id="bamt" inputmode="decimal" placeholder="0" value="${esc(BUY.amt)}" oninput="BUY.amt=this.value.replace(/[^0-9.]/g,'');this.value=BUY.amt;buyQuotes(400)"></div>
+      <div class="bchips">${[500, 1000, 2000, 5000].map(v => `<button class="chip" onclick="haptic();BUY.amt='${v}';document.getElementById('bamt').value='${v}';buyQuotes(0)">₹${v.toLocaleString("en-IN")}</button>`).join("")}</div>
+      ` : ""}
     <div class="section"><span>Choose a provider</span></div>
-    <div class="list provs">${provs}</div>
-    <div class="note">${ic("shield")}<span>The provider handles payment, KYC and limits, and Vex never sees your card or bank details. The ${esc(a.symbol)} is sent to your Vex address on ${esc(a.network_name)}.</span></div>`);
+    <div class="list provs" id="bprovs">${provs}</div>
+    <div class="note">${ic("shield")}<span>The provider handles payment, KYC and limits, and Vex never sees your card or bank details. The ${esc(a.symbol)} is sent to your Vex address on ${esc(a.network_name)}. Rates are estimates; the final amount is shown at checkout.</span></div>`);
+  buyQuotes(0);
+}
+function buyRows(list, q, sym) {
+  const fmt = n => Number(n).toLocaleString("en-IN", {maximumFractionDigits: n >= 100 ? 2 : n >= 1 ? 4 : 8});
+  return list.map(p => {
+    const r = q && q.providers.find(x => x.id === p.id), best = q && q.best === p.id;
+    const right = !q ? '<div class="bq"><i class="spin"></i></div>'
+      : r && r.amount ? `<div class="bq"><b>${fmt(r.amount)} ${esc(sym)}</b><small>1 ${esc(sym)} ≈ ₹${fmt(r.rate)}</small></div>`
+      : '<div class="bq"><small>Rate shown at checkout</small></div>';
+    return `<button class="item bprov${best ? " bwin" : ""}" onclick="buyGo('${esc(p.id)}', this)">
+      <img class="plogo2" src="/provider/${esc(p.id)}.png" alt="">
+      <div class="grow"><div class="name">${esc(p.name)}${best ? '<span class="bbest">Best rate</span>' : ""}</div>
+        <div class="sub">${p.upi ? '<span class="tag upi">UPI</span>' : ""}<span>${esc(p.methods)}</span></div></div>${right}</button>`;
+  }).join("");
+}
+async function buyQuotes(delay) {
+  clearTimeout(BUY.timer);
+  const [symbol, network] = BUY.sel || [], seq = ++BUY.seq;
+  BUY.timer = setTimeout(async () => {
+    const el = document.getElementById("bprovs"); if (!el || !symbol) return;
+    el.querySelectorAll(".bq").forEach(b => b.innerHTML = '<i class="spin"></i>');
+    let q;
+    try { q = await api(`/api/buy/quotes?symbol=${encodeURIComponent(symbol)}&network=${encodeURIComponent(network)}&amount=${encodeURIComponent(BUY.amt || "")}`, true); }
+    catch (e) { q = {providers: [], best: null}; }
+    const box = document.getElementById("bprovs");
+    if (seq !== BUY.seq || !box || !BUY.sel || BUY.sel[0] !== symbol) return;
+    const order = q.providers.map(x => x.id), P = Object.fromEntries(((cache["/api/buy/options"] || {}).providers || []).map(p => [p.id, p]));
+    box.innerHTML = buyRows(order.map(id => P[id]).filter(Boolean), q, symbol);
+  }, delay || 0);
 }
 async function buyGo(id, el) {
   haptic("medium");

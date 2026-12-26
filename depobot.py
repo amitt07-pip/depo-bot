@@ -7,6 +7,7 @@ import unicodedata
 import sqlite3
 import logging
 import hashlib
+import hmac
 import base64
 import gzip
 import asyncio
@@ -16829,6 +16830,85 @@ async def app_buy_options(user_id: int, query: dict) -> dict:
     return {"providers": providers, "assets": assets}
 
 
+_BUY_QUOTES: dict = {}
+
+
+async def _onramp_quote(s, net: str, code: str, amount: float):
+    key, secret = os.getenv("ONRAMP_API_KEY"), os.getenv("ONRAMP_API_SECRET")
+    if not key or not secret:
+        return None
+    body = {"type": 1, "coinCode": "matic" if code == "POL" else code.lower(), "network": _ONRAMP_NET[net],
+            "fiatType": 1, "fiatAmount": amount}
+    payload = base64.b64encode(json.dumps({"body": body, "timestamp": str(int(time.time() * 1000))}).encode()).decode()
+    sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha512).hexdigest()
+    async with s.post("https://api.onramp.money/onramp/api/v2/common/transaction/quotes", json=body,
+                      headers={"X-ONRAMP-APIKEY": key, "X-ONRAMP-PAYLOAD": payload, "X-ONRAMP-SIGNATURE": sig}) as r:
+        d = (await r.json(content_type=None)).get("data") or {}
+    qty = float(d.get("quantity") or 0)
+    return {"amount": qty, "rate": float(d.get("rate") or 0) or amount / qty} if qty > 0 else None
+
+
+async def _transak_quote(s, net: str, code: str, amount: float):
+    key = os.getenv("TRANSAK_API_KEY")
+    if not key:
+        return None
+    host = "https://api.transak.com" if os.getenv("TRANSAK_ENV", "PRODUCTION") == "PRODUCTION" else "https://api-stg.transak.com"
+    async with s.get(f"{host}/api/v1/pricing/public/quotes",
+                     params={"partnerApiKey": key, "fiatCurrency": "INR", "cryptoCurrency": code, "isBuyOrSell": "BUY",
+                             "network": _TRANSAK_NET[net], "fiatAmount": str(amount)}) as r:
+        d = (await r.json(content_type=None)).get("response") or {}
+    qty = float(d.get("cryptoAmount") or 0)
+    return {"amount": qty, "rate": amount / qty} if qty > 0 else None
+
+
+async def _ramp_quote(s, net: str, code: str, amount: float):
+    key = os.getenv("RAMP_API_KEY")
+    if not key:
+        return None
+    async with s.post("https://api.ramp.network/api/host-api/v3/onramp/quote/all", params={"hostApiKey": key},
+                      json={"cryptoAssetSymbol": f"{_RAMP_CHAIN[net]}_{code}", "fiatCurrency": "INR", "fiatValue": amount}) as r:
+        d = await r.json(content_type=None)
+    dec = int(((d.get("asset") or {}).get("decimals")) or 0)
+    qty = max((int(v["cryptoAmount"]) / 10 ** dec for v in d.values()
+               if isinstance(v, dict) and str(v.get("cryptoAmount") or "").isdigit()), default=0)
+    return {"amount": qty, "rate": amount / qty} if qty > 0 else None
+
+
+_QUOTE_FN = {"onramp": _onramp_quote, "transak": _transak_quote, "ramp": _ramp_quote}
+
+
+async def app_buy_quotes(user_id: int, query: dict) -> dict:
+    """Live INR quotes from each provider for this coin; `best` is the one that gives the most crypto."""
+    net, coin = str(query.get("network", "")).upper(), str(query.get("symbol", "")).upper()
+    amt = str(query.get("amount") or "")
+    amount = float(amt) if re.fullmatch(r"\d{1,7}(\.\d{1,2})?", amt) and float(amt) >= 1 else 0
+    if coin not in BUY_ASSETS.get(net, ()):
+        return {"error": "Pick a coin first."}
+    code = _buy_code(net, coin)
+    ids = [p for p in BUY_PROVIDERS if _buy_enabled(p["id"]) and _buy_supports(p["id"], net, coin)]
+
+    async def one(s, p):
+        key = (p["id"], net, coin, amount)
+        hit = _BUY_QUOTES.get(key)
+        if hit and time.time() - hit[1] < 30:
+            return hit[0]
+        q = None
+        if amount:
+            try:
+                q = await _QUOTE_FN[p["id"]](s, net, code, amount)
+            except Exception as e:
+                logger.warning(f"{p['name']} quote {coin}/{net}: {e}")
+        _BUY_QUOTES[key] = (q, time.time())
+        return q
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as s:
+        quotes = await asyncio.gather(*(one(s, p) for p in ids))
+    out = [{"id": p["id"], "name": p["name"], "methods": p["methods"], "upi": p["upi"], "logo": f"/provider/{p['id']}.png",
+            "amount": q and round(q["amount"], 8), "rate": q and round(q["rate"], 4)} for p, q in zip(ids, quotes)]
+    out.sort(key=lambda x: -(x["amount"] or 0))
+    best = out[0]["id"] if out and out[0]["amount"] else None
+    return {"symbol": coin, "fiat": "INR", "amount": amount, "providers": out, "best": best}
+
+
 async def _transak_url(params: dict, ip: str) -> str:
     base = "https://api-gateway.transak.com" if os.getenv("TRANSAK_ENV", "PRODUCTION") == "PRODUCTION" else "https://api-gateway-stg.transak.com"
     tok_base = "https://api.transak.com" if base.endswith("gateway.transak.com") else "https://api-stg.transak.com"
@@ -18126,6 +18206,7 @@ for _name, _fn in {
     "tx_status": app_tx_status,
     "swap_status": app_swap_status, "send_resolve": app_send_resolve,
     "wd_pending": app_wd_pending, "wd_verify": app_wd_verify, "buy_options": app_buy_options, "buy_url": app_buy_url,
+    "buy_quotes": app_buy_quotes,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 
