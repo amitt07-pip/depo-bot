@@ -892,7 +892,7 @@ def _edit_note(data) -> str:
 
 
 def _with_edit_note(caption_html: str, note: str) -> str:
-    line = f"{ui('refresh')}  <i>{esc(note)} \u00b7 {ist_clock()}</i>"
+    line = f"{ui('time')} <i>{ist_clock()}</i>"
     return f"{caption_html}\n\n{line}" if caption_html else line
 
 

@@ -101,7 +101,7 @@ button.chip{color:var(--text);font-weight:700}
 .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:18px 0 4px}
 .act{border:0;background:transparent;color:var(--text);display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;font-weight:600}
 .act b{width:52px;height:52px;border-radius:50%;background:var(--card2);border:1px solid var(--line);display:grid;place-items:center;transition:.15s}
-.act b{position:relative}.act.soon{color:var(--muted)}.act.soon b{opacity:.75}
+.act b{position:relative}.hmeta svg.i{width:13px;height:13px;vertical-align:-2px;margin-right:2px}.act.soon{color:var(--muted)}.act.soon b{opacity:.75}
 .act em{position:absolute;top:-8px;left:50%;transform:translateX(-50%);white-space:nowrap;font-style:normal;font-size:8.5px;font-weight:800;letter-spacing:.02em;line-height:1;padding:3px 6px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#3fa3ff);color:#fff;box-shadow:0 2px 8px rgba(124,92,255,.35)}
 .soonbox{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:48px 20px}.soonbox>b{width:72px;height:72px;border-radius:50%;background:var(--card2);border:1px solid var(--line);display:grid;place-items:center}.soonbox>b svg.i{width:30px;height:30px}.soonbox h3{margin:0;font-size:20px}.soonbox p{margin:0;max-width:300px;color:var(--muted);font-size:14px;line-height:1.5}.soontag{padding:4px 10px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#3fa3ff);color:#fff;font-size:11px;font-weight:800}
 .act:first-child b{background:var(--grad);border-color:transparent;box-shadow:0 8px 22px rgba(110,116,255,.35)}
@@ -1092,7 +1092,7 @@ function renderBalances(d, updating) {
     <section class="hero"><div class="hlabel">Total balance <button onclick="toggleHide()" aria-label="Hide balance">${ic(HIDE ? "eyeoff" : "eye")}</button></div>
       <div class="hval">${big}</div>
       <div class="hchg ${diff >= 0 ? "pos" : "neg"}">${HIDE ? "••••" : (diff >= 0 ? "+" : "−") + money(Math.abs(diff))} (${pct(chg)}) <span>24h</span></div>
-      <div class="hmeta">${updating ? '<i class="spin"></i> Updating…' : "Updated " + esc(d.updated)}</div></section>
+      <div class="hmeta">${updating ? '<i class="spin"></i> Updating…' : ic("clock") + " " + esc(d.updated)}</div></section>
     <div class="acts">
       <button class="act" onclick="go('send')"><b>${ic("send")}</b>Send</button>
       <button class="act" onclick="go('deposit')"><b>${ic("receive")}</b>Receive</button>
