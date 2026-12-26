@@ -21,7 +21,7 @@ import warnings
 from typing import Optional
 from decimal import Decimal, ROUND_DOWN
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urlparse, unquote, parse_qs
+from urllib.parse import urlparse, unquote, parse_qs, urlencode
 
 try:
     import qrcode
@@ -7683,6 +7683,8 @@ def get_main_menu_keyboard():
             ikb("Help", callback_data="menu_help", ui_name="help")
         ]
     ]
+    if MINI_APP_URL.startswith("https://"):
+        keyboard.insert(3, [InlineKeyboardButton("\U0001F4B3 Buy Crypto", web_app=WebAppInfo(url=MINI_APP_URL.rstrip("/") + "/buy"))])
     return InlineKeyboardMarkup(keyboard)
 
 
@@ -16690,6 +16692,130 @@ def resolve_vex_recipient(user_id: int, network: str, text):
     return wallet["address"], name, None
 
 
+# ---------- Buy crypto through outside providers; the crypto lands on the user's own Vex address
+BUY_ASSETS = {  # network -> coins offered
+    "ETH": ("ETH", "USDT", "USDC"), "BSC": ("BNB", "USDT", "USDC"), "POLYGON": ("POL", "USDT", "USDC"),
+    "SOLANA": ("SOL", "USDT", "USDC"), "TRON": ("TRX", "USDT"), "BTC": ("BTC",), "LTC": ("LTC",), "TON": ("GRAM",),
+}
+_ONRAMP_NET = {"ETH": "erc20", "BSC": "bep20", "POLYGON": "matic20", "SOLANA": "spl", "TRON": "trc20", "BTC": "btc", "LTC": "ltc"}
+_RAMP_CHAIN = {"ETH": "ETH", "BSC": "BSC", "POLYGON": "MATIC", "SOLANA": "SOLANA", "TRON": "TRON", "BTC": "BTC", "LTC": "LTC", "TON": "TON"}
+_TRANSAK_NET = {"ETH": "ethereum", "BSC": "bsc", "POLYGON": "polygon", "SOLANA": "solana", "TRON": "tron",
+                "BTC": "mainnet", "LTC": "mainnet", "TON": "ton"}
+BUY_PROVIDERS = (
+    {"id": "onramp", "name": "Onramp.money", "methods": "UPI · IMPS · bank transfer", "fiat": "INR", "upi": True,
+     "logo": "https://onramp.money/favicon.ico"},
+    {"id": "transak", "name": "Transak", "methods": "UPI · card · bank transfer", "fiat": "INR, USD, EUR and more", "upi": True,
+     "logo": "https://transak.com/favicon.ico"},
+    {"id": "ramp", "name": "Ramp Network", "methods": "Card · Apple Pay · Google Pay · bank", "fiat": "USD, EUR, GBP and more",
+     "upi": False, "logo": "https://ramp.network/favicon.ico"},
+)
+
+
+def _buy_enabled(pid: str) -> bool:
+    if pid == "onramp":
+        return os.getenv("ONRAMP_APP_ID", "1") != "0"
+    if pid == "transak":
+        return bool(os.getenv("TRANSAK_API_KEY") and os.getenv("TRANSAK_API_SECRET"))
+    if pid == "ramp":
+        return bool(os.getenv("RAMP_API_KEY"))
+    return False
+
+
+def _buy_supports(pid: str, network: str, coin: str) -> bool:
+    if pid == "onramp":
+        return network in _ONRAMP_NET and coin != "GRAM"
+    return network in (_RAMP_CHAIN if pid == "ramp" else _TRANSAK_NET)
+
+
+def _buy_code(network: str, coin: str) -> str:
+    return {"GRAM": "TON"}.get(coin, coin)
+
+
+async def app_buy_options(user_id: int, query: dict) -> dict:
+    providers = [dict(p) for p in BUY_PROVIDERS if _buy_enabled(p["id"])]
+    assets = []
+    for net, coins in BUY_ASSETS.items():
+        info, wallet = NETWORKS.get(net), db.get_wallet(user_id, net)
+        if not info or not wallet:
+            continue
+        for coin in coins:
+            ids = [p["id"] for p in providers if _buy_supports(p["id"], net, coin)]
+            if ids:
+                assets.append({"symbol": coin, "network": net, "network_name": info["name"],
+                               "network_symbol": info["symbol"], "native": coin in (info["symbol"], "POL"),
+                               "address": wallet["address"], "providers": ids})
+    return {"providers": providers, "assets": assets}
+
+
+async def _transak_url(params: dict, ip: str) -> str:
+    base = "https://api-gateway.transak.com" if os.getenv("TRANSAK_ENV", "PRODUCTION") == "PRODUCTION" else "https://api-gateway-stg.transak.com"
+    tok_base = "https://api.transak.com" if base.endswith("gateway.transak.com") else "https://api-stg.transak.com"
+    key, secret = os.getenv("TRANSAK_API_KEY"), os.getenv("TRANSAK_API_SECRET")
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as s:
+        async with s.post(f"{tok_base}/partners/api/v2/refresh-token", json={"apiKey": key},
+                          headers={"api-secret": secret, "accept": "application/json"}) as r:
+            token = ((await r.json(content_type=None)).get("data") or {}).get("accessToken")
+        if not token:
+            raise RuntimeError("no access token")
+        async with s.post(f"{base}/api/v2/auth/session", json={"widgetParams": {"apiKey": key, **params}},
+                          headers={"access-token": token, "x-api-key": key, "x-user-ip": ip,
+                                   "accept": "application/json"}) as r:
+            url = ((await r.json(content_type=None)).get("data") or {}).get("widgetUrl")
+    if not url:
+        raise RuntimeError("no widget url")
+    return url
+
+
+async def app_buy_url(user_id: int, body: dict) -> dict:
+    pid, net, coin = str(body.get("provider", "")), str(body.get("network", "")).upper(), str(body.get("symbol", "")).upper()
+    if coin not in BUY_ASSETS.get(net, ()) or not _buy_enabled(pid) or not _buy_supports(pid, net, coin):
+        return {"error": "This provider doesn't sell that coin."}
+    wallet = db.get_wallet(user_id, net)
+    if not wallet:
+        return {"error": f"Create your {NETWORKS[net]['name']} wallet first."}
+    addr, code = wallet["address"], _buy_code(net, coin)
+    back = MINI_APP_URL.rstrip("/") if MINI_APP_URL.startswith("https://") else ""
+    amount = str(body.get("amount") or "").strip()
+    amount = amount if re.fullmatch(r"\d{1,7}(\.\d{1,2})?", amount) else ""
+    if pid == "onramp":
+        q = {"appId": os.getenv("ONRAMP_APP_ID", "1"), "walletAddress": addr, "coinCode": "matic" if code == "POL" else code.lower(),
+             "network": _ONRAMP_NET[net], "fiatType": 1, "paymentMethod": 1}
+        if amount:
+            q["fiatAmount"] = amount
+        if back:
+            q["redirectUrl"] = back
+        return {"url": "https://onramp.money/main/buy/?" + urlencode(q)}
+    if pid == "ramp":
+        logo = (back or "https://app.vexwallet.app") + "/icon-512.png"
+        q = {"hostApiKey": os.getenv("RAMP_API_KEY"), "hostAppName": "Vex Wallet", "hostLogoUrl": logo,
+             "enabledCryptoAssets": f"{_RAMP_CHAIN[net]}_{code}", "userAddress": addr, "defaultFlow": "ONRAMP"}
+        if back:
+            q["finalUrl"] = back
+        return {"url": "https://app.rampnetwork.com/?" + urlencode(q)}
+    params = {"referrerDomain": urlparse(back or "https://app.vexwallet.app").hostname, "productsAvailed": "BUY",
+              "cryptoCurrencyCode": code, "network": _TRANSAK_NET[net], "walletAddress": addr,
+              "disableWalletAddressForm": True, "themeColor": "7B6CFF", "colorMode": "DARK"}
+    if amount:
+        params.update(defaultFiatAmount=float(amount), defaultFiatCurrency="INR")
+    if back:
+        params["redirectURL"] = back
+    try:
+        return {"url": await _transak_url(params, str(body.get("_ip") or ""))}
+    except Exception as e:
+        logger.warning(f"Transak session failed: {e}")
+        return {"error": "Transak isn't available right now. Try another provider."}
+
+
+async def buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user or not is_authorized(user.id, user.username) or update.effective_chat.type != "private":
+        return
+    markup = app_button_markup("\U0001F4B3 Buy crypto", "/buy")
+    await update.message.reply_text(
+        "Buy crypto with UPI, card or bank transfer through our partners. It arrives straight in your Vex wallet."
+        if markup else "Buying crypto needs the Vex app, which isn't available yet.", reply_markup=markup)
+
+
 async def app_send_resolve(user_id: int, query: dict) -> dict:
     network = str(query.get("network") or "").upper()
     address, name, err = resolve_vex_recipient(user_id, network, query.get("to"))
@@ -17917,7 +18043,7 @@ for _name, _fn in {
     "gift_convert": app_gift_convert, "gift_dir": gift_dir, "nfts": app_nfts, "nft_send": app_nft_send,
     "tx_status": app_tx_status,
     "swap_status": app_swap_status, "send_resolve": app_send_resolve,
-    "wd_pending": app_wd_pending, "wd_verify": app_wd_verify,
+    "wd_pending": app_wd_pending, "wd_verify": app_wd_verify, "buy_options": app_buy_options, "buy_url": app_buy_url,
 }.items():
     setattr(MiniAppAPI, _name, staticmethod(_fn))
 
@@ -18130,6 +18256,7 @@ def main():
     application.add_handler(TypeHandler(Update, track_update_user), group=-1)
     application.add_handler(BusinessConnectionHandler(business_connection_update))
     application.add_handler(CommandHandler("app", app_command))
+    application.add_handler(CommandHandler("buy", buy_command))
     application.add_handler(CommandHandler("currency", currency_command))
     application.add_handler(CommandHandler("addressbook", addressbook_command))
     application.add_handler(CommandHandler("resetpin", resetpin_command))

@@ -195,6 +195,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
             body = await _body(request)
             if isinstance(body, dict):
                 body["_origin"] = origin(request)
+                body["_ip"] = client_ip(request)
             return respond(await fn(user["id"], body))
         return wrapped
 
@@ -333,7 +334,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
     app.router.add_get("/api/ext", ext_js)
     app.router.add_get("/privacy", legal_page)
     app.router.add_get("/terms", legal_page)
-    app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|tokens|login|signup|setup|verify)(/[^?#]*)?}", index)
+    app.router.add_get(r"/{page:(send|swap|activity|gifts|receive|settings|token|tokens|login|signup|setup|verify|buy)(/[^?#]*)?}", index)
     app.router.add_get("/api/balances", handler(api.balances))
     app.router.add_get("/api/deposit", handler(api.deposit))
     app.router.add_get("/api/history", handler(api.history))
@@ -341,7 +342,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
                        ("addresses", "addresses"), ("swap/options", "swap_options"),
                        ("chart", "chart"), ("gifts", "gifts"), ("nfts", "nfts"),
                        ("tx/status", "tx_status"), ("swap/status", "swap_status"), ("tokens", "tokens"),
-                       ("send/resolve", "send_resolve"), ("withdraw/pending", "wd_pending")):
+                       ("send/resolve", "send_resolve"), ("withdraw/pending", "wd_pending"), ("buy/options", "buy_options")):
         if hasattr(api, name):
             app.router.add_get(f"/api/{path}", jget(getattr(api, name)))
     for path, name in (("settings", "settings"), ("wallets/generate", "generate"), ("send/review", "send_review"),
@@ -352,7 +353,7 @@ def create_app(bot_token: str, api, auth=None) -> web.Application:
                        ("bio/challenge", "bio_challenge"), ("bio/enable", "bio_enable"),
                        ("bio/disable", "bio_disable"), ("gifts/transfer", "gift_transfer"),
                        ("gifts/convert", "gift_convert"), ("nfts/send", "nft_send"),
-                       ("tokens/manage", "tokens_manage"), ("withdraw/verify", "wd_verify")):
+                       ("tokens/manage", "tokens_manage"), ("withdraw/verify", "wd_verify"), ("buy/url", "buy_url")):
         if hasattr(api, name):
             app.router.add_post(f"/api/{path}", jpost(getattr(api, name)))
     return app

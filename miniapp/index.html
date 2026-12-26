@@ -48,6 +48,18 @@ background:rgba(11,13,18,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter
 .acct b{display:block;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
 .acct small{display:block;font-size:11px;color:var(--muted);margin-top:1px}
 .chips{display:flex;gap:6px;align-items:center}
+.bhero{display:flex;gap:12px;align-items:center;padding:16px;border-radius:18px;margin:4px 0 14px;background:linear-gradient(135deg,rgba(123,108,255,.18),rgba(45,212,191,.12));border:1px solid var(--line)}
+.bhero b{width:44px;height:44px;flex:none;border-radius:14px;display:grid;place-items:center;background:rgba(123,108,255,.25)}
+.bhero div{font-size:13px;color:var(--muted);line-height:1.45}.bhero strong{display:block;color:var(--text);font-size:15px;margin-bottom:2px}
+.tag.upi{background:rgba(52,211,153,.14);color:#34d399}
+.bcoin{text-align:center;padding:6px 0 4px}.bcoin .logo{margin:0 auto}
+.bcoin h2{margin:10px 0 2px;font-size:22px}.bcoin .hint{margin:0}
+.bamt{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px;margin-top:6px}
+.bamt span{font-size:22px;font-weight:800;color:var(--muted)}.bamt input{flex:1;background:transparent;border:0;color:var(--text);font-size:22px;font-weight:800;padding:10px 0;outline:0;min-width:0}
+.bchips{display:flex;gap:6px;margin:10px 0 4px;flex-wrap:wrap}
+.prov{width:44px;height:44px;flex:none;border-radius:14px;display:grid;place-items:center;font-weight:800;font-size:17px;color:#fff}
+.provs .item{transition:background .15s,transform .12s}.provs .item:active{transform:scale(.985)}
+.provs .item .sub{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .chip{font-size:12px;color:var(--muted);padding:7px 11px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
 button.chip{color:var(--text);font-weight:700}
 .icb{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;color:var(--text)}
@@ -714,6 +726,7 @@ document.querySelector("#boot .vxbox").innerHTML = vxMark("bt");
 <script>
 const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
+  card: '<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M2.5 10h19M6.5 15h4"/>',
   del: '<path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M17 9.5l-5 5M12 9.5l5 5"/>',
   wallet: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18"/><path d="M16 15h2"/><path d="M6 6V5a2 2 0 0 1 2-2h9"/>',
   send: '<path d="M7 17 17 7"/><path d="M8 7h9v9"/>', receive: '<path d="M17 7 7 17"/><path d="M16 17H7V8"/>',
@@ -1057,10 +1070,10 @@ function renderBalances(d, updating) {
       <div class="hchg ${diff >= 0 ? "pos" : "neg"}">${HIDE ? "••••" : (diff >= 0 ? "+" : "−") + money(Math.abs(diff))} (${pct(chg)}) <span>24h</span></div>
       <div class="hmeta">${updating ? '<i class="spin"></i> Updating…' : "Updated " + esc(d.updated)}</div></section>
     <div class="acts">
-      <button class="act" onclick="go('deposit')"><b>${ic("receive")}</b>Receive</button>
       <button class="act" onclick="go('send')"><b>${ic("send")}</b>Send</button>
+      <button class="act" onclick="go('deposit')"><b>${ic("receive")}</b>Receive</button>
       <button class="act" onclick="go('swap')"><b>${ic("swap")}</b>Swap</button>
-      <button class="act" onclick="go('history')"><b>${ic("clock")}</b>History</button></div>
+      <button class="act" onclick="go('buy')"><b>${ic("card")}</b>Buy Crypto</button></div>
     <div class="seg"><button class="${homeSeg === "tokens" ? "on" : ""}" onclick="homeTab('tokens')">Tokens</button>
       <button class="${homeSeg === "activity" ? "on" : ""}" onclick="homeTab('activity')">Activity</button>
       <button class="${homeSeg === "gifts" ? "on" : ""}" onclick="homeTab('gifts')">Gifts</button></div>
@@ -1657,6 +1670,60 @@ async function deposit() {
         ${w.note ? `<div class="ok">${esc(w.note)}</div>` : ""}</div>`;
   } catch (e) { fail(e); }
 }
+// ---------- Buy crypto through providers (UPI, card, bank); the coins go to the user's own address
+const BUY = {sel: null, q: "", amt: ""};
+const PROV_BG = {onramp: "linear-gradient(135deg,#2563eb,#4f46e5)", transak: "linear-gradient(135deg,#0ea5e9,#2563eb)", ramp: "linear-gradient(135deg,#21bf73,#0f9d58)"};
+async function buy() {
+  if (!cache["/api/buy/options"]) view.innerHTML = page("Buy crypto", null, skeleton(4));
+  let d;
+  try { d = await api("/api/buy/options"); } catch (e) { return fail(e); }
+  if (tab !== "buy") return;
+  const P = Object.fromEntries(d.providers.map(p => [p.id, p]));
+  const a = BUY.sel && d.assets.find(x => x.symbol === BUY.sel[0] && x.network === BUY.sel[1]);
+  if (!a) {
+    BUY.sel = null;
+    const q = BUY.q.trim().toUpperCase();
+    const rows = d.assets.filter(x => !q || x.symbol.includes(q) || x.network_name.toUpperCase().includes(q)).map(x => `
+      <button class="item" onclick="haptic();BUY.sel=['${esc(x.symbol)}','${esc(x.network)}'];buy();scrollTo(0,0)">
+        ${logo(x.symbol, x.native ? null : x.network_symbol)}<div class="grow"><div class="name">${esc(x.symbol)}</div>
+        <div class="sub">${esc(x.network_name)}</div></div>
+        ${x.providers.some(id => P[id] && P[id].upi) ? '<span class="tag upi">UPI</span>' : ""}${chev}</button>`).join("");
+    const keep = document.activeElement && document.activeElement.id === "bsearch";
+    view.innerHTML = page("Buy crypto", null, `
+      <div class="bhero"><b>${ic("card")}</b><div><strong>Pay with UPI, card or bank</strong>Choose a coin. It arrives straight in your own Vex wallet.</div></div>
+      <input id="bsearch" class="search" placeholder="Search coin or network" value="${esc(BUY.q)}" oninput="BUY.q=this.value;buy()">
+      <div class="list">${rows || `<div class="empty">${d.assets.length ? "No coin found." : "No providers are available right now."}</div>`}</div>`);
+    if (keep) { const el = document.getElementById("bsearch"); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    return;
+  }
+  const inr = a.providers.some(id => P[id] && P[id].upi);
+  const provs = a.providers.map(id => P[id]).filter(Boolean).map(p => `
+    <button class="item" onclick="buyGo('${esc(p.id)}', this)">
+      <div class="prov" style="background:${PROV_BG[p.id] || "var(--card3)"}">${esc(p.name[0])}</div>
+      <div class="grow"><div class="name">${esc(p.name)}</div>
+        <div class="sub">${p.upi ? '<span class="tag upi">UPI</span>' : ""}<span>${esc(p.methods)}</span></div></div>${ic("ext")}</button>`).join("");
+  view.innerHTML = page(`Buy ${a.symbol}`, () => { BUY.sel = null; buy(); }, `
+    <div class="bcoin">${logo(a.symbol, a.native ? null : a.network_symbol)}<h2>${esc(a.symbol)} <span class="tag">${esc(a.network_name)}</span></h2>
+      <div class="hint">To your address <span class="mono">${esc(short(a.address, 6, 6))}</span></div></div>
+    ${inr ? `<div class="section"><span>Amount (optional)</span></div>
+      <div class="bamt"><span>₹</span><input id="bamt" inputmode="decimal" placeholder="0" value="${esc(BUY.amt)}" oninput="BUY.amt=this.value.replace(/[^0-9.]/g,'');this.value=BUY.amt"></div>
+      <div class="bchips">${[500, 1000, 2000, 5000].map(v => `<button class="chip" onclick="haptic();BUY.amt='${v}';document.getElementById('bamt').value='${v}'">₹${v.toLocaleString("en-IN")}</button>`).join("")}</div>
+      <div class="hint" style="text-align:left">Used by UPI providers. You can change it on the next screen.</div>` : ""}
+    <div class="section"><span>Choose a provider</span></div>
+    <div class="list provs">${provs}</div>
+    <div class="note">${ic("shield")}<span>The provider handles payment, KYC and limits, and Vex never sees your card or bank details. The ${esc(a.symbol)} is sent to your Vex address on ${esc(a.network_name)}.</span></div>`);
+}
+async function buyGo(id, el) {
+  haptic("medium");
+  const [symbol, network] = BUY.sel || [];
+  if (el) el.disabled = true;
+  try {
+    const r = await post("/api/buy/url", {provider: id, symbol, network, amount: BUY.amt});
+    openLink(r.url);
+  } catch (e) { toast(e.message); }
+  if (el) el.disabled = false;
+}
+
 function copyText(t, msg) {
   const fallback = () => { const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); toast(msg); };
   (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg), fallback);
@@ -2699,7 +2766,7 @@ function swPoll() {
 
 
 // ---------- URL per screen
-const ROUTES = {balances: "/", send: "/send", swap: "/swap", deposit: "/receive", history: "/activity", more: "/settings"};
+const ROUTES = {balances: "/", send: "/send", swap: "/swap", buy: "/buy", deposit: "/receive", history: "/activity", more: "/settings"};
 let routing = false, assetView = false, pendingToken = null;
 function setPath(p, replace) {
   if (routing) return;
@@ -2715,6 +2782,7 @@ function applyPath() {
     switch ((seg[0] || "").toLowerCase()) {
       case "send": go("send"); break;
       case "swap": go("swap"); break;
+      case "buy": go("buy"); break;
       case "receive": tab = ""; depPreset = seg[1] ? [seg[1].toUpperCase(), seg[2] ? seg[2].toUpperCase() : null] : null; go("deposit"); break;
       case "activity": go("history"); break;
       case "gifts": homeSeg = "gifts"; go("balances"); break;
@@ -3075,7 +3143,7 @@ async function submitQuiz() {
 
 let NAVSEQ = 0;
 const NAV_MSG = {balances: "Fetching your balances…", send: "Fetching your balances…", swap: "Finding the best rates…",
-  deposit: "Loading your addresses…", history: "Loading your activity…"};
+  deposit: "Loading your addresses…", history: "Loading your activity…", buy: "Finding providers…"};
 function navLoad(msg) {
   if (document.getElementById("boot")) return;
   const my = ++NAVSEQ, t0 = Date.now();
@@ -3111,7 +3179,8 @@ function go(t) {
   tab = t; haptic(); closeSheet(); setBack(null); if (t !== "more") ONB = false; assetView = false;
   if (t !== "deposit") setPath(ROUTES[t]);
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ({balances, deposit, history: historyView, send, swap, more})[t]();
+  if (t !== "buy") BUY.sel = null;
+  ({balances, deposit, history: historyView, send, swap, more, buy})[t]();
 }
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => go(b.dataset.tab));
 
