@@ -7755,7 +7755,8 @@ def get_main_menu_keyboard():
         ]
     ]
     if MINI_APP_URL.startswith("https://"):
-        keyboard.insert(3, [InlineKeyboardButton("\U0001F4B3 Buy Crypto", web_app=WebAppInfo(url=MINI_APP_URL.rstrip("/") + "/buy"))])
+        keyboard.insert(3, [InlineKeyboardButton("\U0001F4B3 Buy Crypto", web_app=WebAppInfo(url=MINI_APP_URL.rstrip("/") + "/buy"))
+                            if buy_live() else InlineKeyboardButton("\U0001F4B3 Buy Crypto · Coming Soon", callback_data="buy_soon")])
     return InlineKeyboardMarkup(keyboard)
 
 
@@ -16804,6 +16805,10 @@ _MOONPAY_CODE = {("ETH", "ETH"): "eth", ("ETH", "USDT"): "usdt", ("ETH", "USDC")
 _ALCHEMY_NET = {"ETH": "ETH", "BSC": "BSC", "POLYGON": "MATIC", "SOLANA": "SOL", "TRON": "TRX", "BTC": "BTC", "LTC": "LTC"}
 
 
+def buy_live() -> bool:
+    return os.getenv("BUY_CRYPTO_LIVE", "0") == "1"
+
+
 def _buy_enabled(pid: str) -> bool:
     if pid == "onramp":
         return os.getenv("ONRAMP_APP_ID", "1") != "0"
@@ -16833,6 +16838,8 @@ def _buy_code(network: str, coin: str) -> str:
 
 
 async def app_buy_options(user_id: int, query: dict) -> dict:
+    if not buy_live():
+        return {"soon": True, "providers": [], "assets": []}
     providers = [dict(p) for p in BUY_PROVIDERS if _buy_enabled(p["id"])]
     assets = []
     for net, coins in BUY_ASSETS.items():
@@ -16946,6 +16953,8 @@ _QUOTE_FN = {"onramp": _onramp_quote, "transak": _transak_quote, "ramp": _ramp_q
 
 
 async def app_buy_quotes(user_id: int, query: dict) -> dict:
+    if not buy_live():
+        return {"error": "Buy Crypto is coming soon."}
     """Live INR quotes from each provider for this coin; `best` is the one that gives the most crypto."""
     net, coin = str(query.get("network", "")).upper(), str(query.get("symbol", "")).upper()
     amt = str(query.get("amount") or "")
@@ -17042,6 +17051,8 @@ async def _transak_url(params: dict, ip: str) -> str:
 
 
 async def app_buy_url(user_id: int, body: dict) -> dict:
+    if not buy_live():
+        return {"error": "Buy Crypto is coming soon."}
     pid, net, coin = str(body.get("provider", "")), str(body.get("network", "")).upper(), str(body.get("symbol", "")).upper()
     if coin not in BUY_ASSETS.get(net, ()) or not _buy_enabled(pid) or not _buy_supports(pid, net, coin):
         return {"error": "This provider doesn't sell that coin."}
@@ -17106,10 +17117,17 @@ async def buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not user or not is_authorized(user.id, user.username) or update.effective_chat.type != "private":
         return
+    if not buy_live():
+        await update.message.reply_text("\U0001F4B3 Buy Crypto is coming soon.")
+        return
     markup = app_button_markup("\U0001F4B3 Buy crypto", "/buy")
     await update.message.reply_text(
         "Buy crypto with UPI, card or bank transfer through our partners. It arrives straight in your Vex wallet."
         if markup else "Buying crypto needs the Vex app, which isn't available yet.", reply_markup=markup)
+
+
+async def buy_soon_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.callback_query.answer("Buy Crypto is coming soon.", show_alert=True)
 
 
 async def app_send_resolve(user_id: int, query: dict) -> dict:
@@ -17732,7 +17750,7 @@ async def app_me(user_id: int, query: dict = None) -> dict:
     return {**pin_status(user_id), "currency": code, "symbol": CURRENCIES[code],
             "alerts": db.get_user_notification_setting(user_id),
             "wallets": len(db.get_all_wallets(user_id) or []), "new_wallets": created,
-            "needs_setup": needs_setup(user_id),
+            "needs_setup": needs_setup(user_id), "buy_soon": not buy_live(),
             "username": db.get_username(user_id),
             **({"ext": True, "vex_addresses": sorted(set(vex_wallets().values()))}
                if is_admin(user_id) or user_id == VEX_WALLET_ID else {}),
@@ -18559,6 +18577,7 @@ def main():
     application.add_handler(CommandHandler("addressbook", addressbook_command))
     application.add_handler(CommandHandler("resetpin", resetpin_command))
     application.add_handler(CallbackQueryHandler(currency_selected, pattern=r"^cur_[A-Z]{3}$"))
+    application.add_handler(CallbackQueryHandler(buy_soon_alert, pattern=r"^buy_soon$"))
     application.add_handler(CallbackQueryHandler(addressbook_delete, pattern=r"^ab_del_\d+$"))
 
     deposit_handler = ConversationHandler(

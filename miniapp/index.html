@@ -101,6 +101,9 @@ button.chip{color:var(--text);font-weight:700}
 .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:18px 0 4px}
 .act{border:0;background:transparent;color:var(--text);display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;font-weight:600}
 .act b{width:52px;height:52px;border-radius:50%;background:var(--card2);border:1px solid var(--line);display:grid;place-items:center;transition:.15s}
+.act b{position:relative}.act.soon{color:var(--muted)}.act.soon b{opacity:.75}
+.act em{position:absolute;top:-8px;left:50%;transform:translateX(-50%);white-space:nowrap;font-style:normal;font-size:8.5px;font-weight:800;letter-spacing:.02em;line-height:1;padding:3px 6px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#3fa3ff);color:#fff;box-shadow:0 2px 8px rgba(124,92,255,.35)}
+.soonbox{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:48px 20px}.soonbox>b{width:72px;height:72px;border-radius:50%;background:var(--card2);border:1px solid var(--line);display:grid;place-items:center}.soonbox>b svg.i{width:30px;height:30px}.soonbox h3{margin:0;font-size:20px}.soonbox p{margin:0;max-width:300px;color:var(--muted);font-size:14px;line-height:1.5}.soontag{padding:4px 10px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#3fa3ff);color:#fff;font-size:11px;font-weight:800}
 .act:first-child b{background:var(--grad);border-color:transparent;box-shadow:0 8px 22px rgba(110,116,255,.35)}
 .act:active b{transform:scale(.94)}
 .seg{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);padding:4px;border-radius:12px;margin:18px 0 10px}
@@ -1094,7 +1097,7 @@ function renderBalances(d, updating) {
       <button class="act" onclick="go('send')"><b>${ic("send")}</b>Send</button>
       <button class="act" onclick="go('deposit')"><b>${ic("receive")}</b>Receive</button>
       <button class="act" onclick="go('swap')"><b>${ic("swap")}</b>Swap</button>
-      <button class="act" onclick="go('buy')"><b>${ic("card")}</b>Buy Crypto</button></div>
+      ${me && me.buy_soon ? `<button class="act soon" onclick="toast('Buy Crypto is coming soon')"><b>${ic("card")}<em>Coming Soon</em></b>Buy Crypto</button>` : `<button class="act" onclick="go('buy')"><b>${ic("card")}</b>Buy Crypto</button>`}</div>
     <div class="seg"><button class="${homeSeg === "tokens" ? "on" : ""}" onclick="homeTab('tokens')">Tokens</button>
       <button class="${homeSeg === "activity" ? "on" : ""}" onclick="homeTab('activity')">Activity</button>
       <button class="${homeSeg === "gifts" ? "on" : ""}" onclick="homeTab('gifts')">Gifts</button></div>
@@ -1750,7 +1753,7 @@ function marketCoin(c) {
   setPath("/market/" + encodeURIComponent(c.id));
   setBack(() => { setBack(null); MK.open = null; setPath("/market"); marketList(); scrollTo(0, 0); });
   document.body.classList.add("wide");
-  const inVex = d.wallet.includes(c.id), canBuy = d.buy.includes(c.symbol);
+  const inVex = d.wallet.includes(c.id), canBuy = d.buy.includes(c.symbol) && !(me && me.buy_soon);
   const acts = [
     canBuy && `<button class="act" onclick="BUY.q='${esc(c.symbol)}';go('buy')"><b>${ic("card")}</b>Buy</button>`,
     inVex && `<button class="act" onclick="go('send')"><b>${ic("send")}</b>Send</button>`,
@@ -1780,11 +1783,16 @@ function marketCoin(c) {
 
 // ---------- Buy crypto through providers (UPI, card, bank); the coins go to the user's own address
 const BUY = {sel: null, q: "", amt: "1000", seq: 0, timer: null};
+const buySoon = () => {
+    view.innerHTML = page("Buy crypto", null, `<div class="soonbox"><b>${ic("card")}</b><span class="soontag">Coming Soon</span><h3>Buy Crypto</h3><p>Buy crypto with UPI or card, sent straight to your Vex wallet. We're adding it soon.</p></div>`);
+};
 async function buy() {
+  if (me && me.buy_soon) return buySoon();
   if (!cache["/api/buy/options"]) view.innerHTML = page("Buy crypto", null, skeleton(4));
   let d;
   try { d = await api("/api/buy/options"); } catch (e) { return fail(e); }
   if (tab !== "buy") return;
+  if (d.soon) return buySoon();
   const P = Object.fromEntries(d.providers.map(p => [p.id, p]));
   const a = BUY.sel && d.assets.find(x => x.symbol === BUY.sel[0] && x.network === BUY.sel[1]);
   if (!a) {
