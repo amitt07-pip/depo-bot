@@ -67,7 +67,7 @@ background:rgba(11,13,18,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter
 @media(max-width:380px){.mspark{display:none}}
 .bprov{position:relative}.bprov.bwin{background:linear-gradient(90deg,rgba(22,199,132,.10),transparent 70%);box-shadow:inset 3px 0 0 #16c784}
 .plogo2{width:44px;height:44px;flex:none;border-radius:12px;object-fit:cover;background:#fff}
-.bbest{white-space:nowrap;margin-left:8px;padding:2px 8px;border-radius:999px;background:#16c784;color:#04140c;font-size:11px;font-weight:800;vertical-align:2px}
+.bbest{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;margin-bottom:5px;padding:3px 8px 3px 6px;border-radius:999px;background:rgba(22,199,132,.16);color:#16c784;font-size:11px;font-weight:800;line-height:1}.bbest svg.i{width:11px;height:11px}
 .bprov .sub span{white-space:normal}.bq{text-align:right;flex:none;max-width:46%}.bq b{display:block;font-size:15px;font-variant-numeric:tabular-nums}.bq small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .bq .spin{width:16px;height:16px}
 .tag.upi{background:rgba(52,211,153,.14);color:#34d399}
@@ -1821,11 +1821,11 @@ function buyRows(list, q, sym) {
   return list.map(p => {
     const r = q && q.providers.find(x => x.id === p.id), best = q && q.best === p.id;
     const right = !q ? '<div class="bq"><i class="spin"></i></div>'
-      : r && r.amount ? `<div class="bq"><b>${fmt(r.amount)} ${esc(sym)}</b><small>1 ${esc(sym)} ≈ ₹${fmt(r.rate)}</small></div>`
+      : r && r.amount ? `<div class="bq">${best ? `<span class="bbest">${ic("check")}Best rate</span>` : ""}<b>${fmt(r.amount)} ${esc(sym)}</b><small>1 ${esc(sym)} ≈ ₹${fmt(r.rate)}</small></div>`
       : '<div class="bq"><small>Rate shown at checkout</small></div>';
     return `<button class="item bprov${best ? " bwin" : ""}" onclick="buyGo('${esc(p.id)}', this)">
       <img class="plogo2" src="/provider/${esc(p.id)}.png" alt="">
-      <div class="grow"><div class="name">${esc(p.name)}${best ? '<span class="bbest">Best rate</span>' : ""}</div>
+      <div class="grow"><div class="name">${esc(p.name)}</div>
         <div class="sub">${p.upi ? '<span class="tag upi">UPI</span>' : ""}<span>${esc(p.methods)}</span></div></div>${right}</button>`;
   }).join("");
 }
