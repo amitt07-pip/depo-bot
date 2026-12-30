@@ -1,6 +1,7 @@
 """Privacy Policy and Terms of Service pages for the Vex website."""
 import html
 import os
+from urllib.parse import urlparse
 
 UPDATED = "20 December 2026"
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -153,7 +154,7 @@ section{padding:18px 18px}.bar{padding:12px 16px}}
 
 def render(page: str, origin: str, contact_email: str = "") -> str:
     title, lead, sections = PAGES[page]
-    host = "app.vexwallet.app"
+    host = urlparse(os.getenv("MINI_APP_URL") or origin or "").hostname or "vexwallet.app"
     e = html.escape
     contact = '<p>Questions or requests about this page: message <a href="https://t.me/UseVexBot">@UseVexBot</a> on Telegram'
     if contact_email:
