@@ -36,7 +36,7 @@ from telegram import (
 )
 from telegram.warnings import PTBUserWarning
 warnings.filterwarnings("ignore", message=r".*per_message=False", category=PTBUserWarning)
-from telegram.error import TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError, TimedOut
 from telegram.ext import (
     Application,
     ApplicationHandlerStop,
@@ -18586,6 +18586,9 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
     if "query is too old" in err_text or "message is not modified" in err_text:
         logger.warning(f"Ignored Telegram error: {context.error}")
         return
+    if isinstance(context.error, (TimedOut, NetworkError)) and not isinstance(context.error, BadRequest):
+        logger.warning(f"Telegram network error (not shown to user): {context.error!r}")
+        return
     logger.error(f"Exception while handling an update: {context.error!r}", exc_info=context.error)
     
     try:
@@ -18608,6 +18611,12 @@ def main():
         Application.builder()
         .token(BOT_TOKEN)
         .defaults(Defaults(protect_content=PROTECT_CONTENT))
+        .connection_pool_size(64)
+        .pool_timeout(30)
+        .connect_timeout(15)
+        .read_timeout(30)
+        .write_timeout(30)
+        .media_write_timeout(60)
         .concurrent_updates(
             PerUserUpdateProcessor(int(os.getenv("MAX_CONCURRENT_UPDATES", "256") or 256))
             if BaseUpdateProcessor else True
