@@ -1147,7 +1147,7 @@ def _card_mode(kind: str, step: int):
                 "snapshot": {k: v for k, v in (ud or {}).items()
                              if k.startswith("withdraw_") or k == "swap"},
                 "deferred": [], "reused": set(),
-                "user_msg": _msg_key(message),
+                "user_msg": None if (getattr(message, "text", None) or "").startswith("/") else _msg_key(message),
                 "tapped": _msg_key(getattr(query, "message", None)) if query is not None else None,
             }
             token = WITHDRAW_CARD.set(state)
