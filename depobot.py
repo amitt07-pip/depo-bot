@@ -710,7 +710,27 @@ def _rich_button(btn):
     return None
 
 
+_RICH_SKIP_TAG = re.compile(r"<(/?)(code|pre|a|tg-emoji|tg-button|tg-time)\b")
+_RICH_CENTS = re.compile(r"([$\u20b9\u20ac\u00a3]\s?\d[\d,]*)\.(\d{2})(?![\d.])")
+
+
+def _rich_style(caption_html: str) -> str:
+    """Typographic polish that only rich messages can show: cents in superscript ($908<sup>.51</sup>)
+    and "(prev. TON)" in subscript. Addresses, links, code and buttons are left as they are."""
+    out, skip = [], 0
+    for tok in re.split(r"(<[^>]+>)", caption_html):
+        if tok.startswith("<"):
+            m = _RICH_SKIP_TAG.match(tok)
+            if m and not tok.endswith("/>"):
+                skip = max(0, skip - 1) if m.group(1) else skip + 1
+        elif not skip:
+            tok = _RICH_CENTS.sub(r"\1<sup>.\2</sup>", tok).replace("(prev. TON)", "<sub>prev. TON</sub>")
+        out.append(tok)
+    return "".join(out)
+
+
 def _rich_paragraphs(caption_html: str) -> str:
+    caption_html = _rich_style(caption_html)
     if re.search(r"<(blockquote|pre)\b", caption_html):
         return f"<p>{caption_html.strip().replace(chr(10), '<br>')}</p>"
     paras = [p.strip("\n") for p in re.split(r"\n{2,}", caption_html.strip()) if p.strip()]
