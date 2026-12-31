@@ -18553,14 +18553,40 @@ async def stop_background_tasks(application):
     await asyncio.sleep(0.25)
 
 
+FLOW_HANDLERS = []
+_FLOW_RESET_CALLBACKS = re.compile(r"^(main_menu|menu_[a-z_]+)$")
+_FLOW_RESET_COMMANDS = re.compile(r"^/(start|menu|cancel)(@\w+)?(\s|$)")
+
+
+async def end_stale_flows(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Starting one flow (or going back to the menu) ends every other unfinished flow, so a
+    half-done Deposit or Balance prompt can't grab the amount or address typed into Withdraw/Swap."""
+    if not FLOW_HANDLERS or not update.effective_user:
+        return
+    data = update.callback_query.data if update.callback_query else None
+    text = update.message.text if update.message and update.message.text else ""
+    keep = None
+    if not ((data and _FLOW_RESET_CALLBACKS.match(data)) or _FLOW_RESET_COMMANDS.match(text)):
+        keep = next((h for h in FLOW_HANDLERS
+                     if any(ep.check_update(update) for ep in h.entry_points)), None)
+        if keep is None:
+            return
+    for h in FLOW_HANDLERS:
+        if h is keep:
+            continue
+        try:
+            h._conversations.pop(h._get_key(update), None)
+        except Exception:
+            pass
+
+
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Global error handler to prevent bot from dying on exceptions."""
     err_text = str(context.error).lower()
     if "query is too old" in err_text or "message is not modified" in err_text:
         logger.warning(f"Ignored Telegram error: {context.error}")
         return
-    logger.error(f"Exception while handling an update: {context.error}")
-    logger.error(f"Traceback: {traceback.format_exc()}")
+    logger.error(f"Exception while handling an update: {context.error!r}", exc_info=context.error)
     
     try:
         if update and hasattr(update, 'effective_chat') and update.effective_chat:
@@ -18929,6 +18955,9 @@ def main():
         per_message=False
     )
     application.add_handler(convert_handler_ai)
+    FLOW_HANDLERS[:] = [import_handler, deposit_handler, withdraw_handler, generate_handler,
+                        balance_handler, convert_handler_ai]
+    application.add_handler(TypeHandler(Update, end_stale_flows), group=-2)
     
     application.add_handler(
         CallbackQueryHandler(confirm_convert_ai, pattern="^confirm_convert_ai$")
