@@ -8608,18 +8608,8 @@ async def balance_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     chat_id = update.message.chat_id
-    network_names = [f"{info['name']} ({key})" for key, info in NETWORKS.items()]
-    networks_str = ", ".join(network_names)
-
-    text = (
-        "\U0001F4B0 *Check Balance*\n\n"
-        "Which network?  _(or 'all')_\n\n"
-        f"_{networks_str}_"
-    )
-
-    keyboard = [
-        [InlineKeyboardButton("Back", callback_data="main_menu")]
-    ]
+    text = BALANCE_PICK_TEXT
+    keyboard = balance_picker_keyboard(user_id)
 
     msg = await send_rich_screen(
         context.bot, chat_id, "balance", text, InlineKeyboardMarkup(keyboard), "Markdown"
@@ -11858,30 +11848,35 @@ async def show_token_withdraw_info(
     return WITHDRAW_AMOUNT
 
 
+BALANCE_PICK_TEXT = "\U0001F4B0 *Check Balance*\n\nChoose a network, or tap *All networks*."
+
+
+def balance_picker_keyboard(user_id: int) -> list:
+    """Network buttons for the balance check: All networks first, then each network the user has."""
+    have = {w["network"] for w in (db.get_all_wallets(user_id) or [])}
+    nets = [k for k in NETWORKS if k in have] or list(NETWORKS)
+    buttons = [ikb(NETWORKS[k]["name"], callback_data=f"balance_{k}", token=NETWORKS[k]["symbol"]) for k in nets]
+    rows = [[ikb("All networks", callback_data="balance_all", ui_name="explorer", style="primary")]]
+    rows += [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([InlineKeyboardButton("Back", callback_data="main_menu")])
+    return rows
+
+
 async def show_balance_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_callback_auth(update):
         return
     query = update.callback_query
     await query.answer()
     chat_id = query.message.chat_id
+    user_id = query.from_user.id
 
     try:
         await query.message.delete()
     except Exception:
         pass
 
-    network_names = [f"{info['name']} ({key})" for key, info in NETWORKS.items()]
-    networks_str = ", ".join(network_names)
-
-    text = (
-        "\U0001F4B0 *Check Balance*\n\n"
-        "Which network?  _(or 'all')_\n\n"
-        f"_{networks_str}_"
-    )
-
-    keyboard = [
-        [InlineKeyboardButton("Back", callback_data="main_menu")]
-    ]
+    text = BALANCE_PICK_TEXT
+    keyboard = balance_picker_keyboard(user_id)
 
     msg = await send_rich_screen(
         context.bot, chat_id, "balance", text, InlineKeyboardMarkup(keyboard), "Markdown"
@@ -12007,6 +12002,13 @@ async def do_check_balance_network(update, context, chat_id: int, user_id: int, 
         [InlineKeyboardButton("Back", callback_data="menu_balance")]
     ])
     await send_image_screen(context.bot, chat_id, "balance", caption, keyboard, png, edit=edit)
+    return ConversationHandler.END
+
+
+async def check_balance_pick(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Network button on the balance picker: show that balance and end the typed-network prompt."""
+    context.user_data.pop("balance_msg_id", None)
+    await check_balance(update, context)
     return ConversationHandler.END
 
 
@@ -18764,7 +18766,8 @@ def main():
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
                     receive_balance_network
-                )
+                ),
+                CallbackQueryHandler(check_balance_pick, pattern=r"^balance_[A-Za-z]+$")
             ]
         },
         fallbacks=[
