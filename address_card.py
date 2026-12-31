@@ -790,8 +790,8 @@ def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str =
                          network_name: str = None, status: str = None, status_label: str = None,
                          brand: str = None, kicker: str = "WITHDRAW", steps=None, trail=None,
                          accent=None) -> bytes:
-    """One card per withdrawal step: coin, title, step/status badge, details panel and a
-    5-step progress bar (Asset, Amount, Address, Review, Sent)."""
+    """One simple card per send/swap screen: coin, title, details panel and, once something
+    happened, a status badge. ``step``, ``steps`` and ``trail`` are kept for callers."""
     symbol = (symbol or "").upper() or None
     steps = tuple(steps or WITHDRAW_STEPS)
     trail = list(trail or [])
@@ -818,19 +818,19 @@ def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str =
         d.ellipse([tx + 16, 210, tx + 28, 222], fill=accent)
         d.text((tx + 38, 216), network_name, font=pill_font, fill=TEXT, anchor="lm")
 
-    # Step / status badge
-    colour = _KIND_COLOURS.get(status, SOFT)
-    label = status_label or f"Step {max(1, min(step, len(steps)))} of {len(steps)}"
-    sf = _font("Inter.ttf", 24, b"SemiBold")
-    sw = d.textlength(label, font=sf) + 64
-    sx1 = W - 96
-    tint = _mix(colour, amount=0.24)
-    d.rounded_rectangle([sx1 - sw, 96, sx1, 142], radius=23, fill=tint, outline=colour, width=2)
-    d.ellipse([sx1 - sw + 20, 112, sx1 - sw + 34, 126], fill=colour)
-    d.text((sx1 - sw + 44, 119), label, font=sf, fill=colour, anchor="lm")
+    # Status badge (only once something happened: sending, sent, failed)
+    if status_label:
+        colour = _KIND_COLOURS.get(status, SOFT)
+        sf = _font("Inter.ttf", 24, b"SemiBold")
+        sw = d.textlength(status_label, font=sf) + 64
+        sx1 = W - 96
+        tint = _mix(colour, amount=0.24)
+        d.rounded_rectangle([sx1 - sw, 96, sx1, 142], radius=23, fill=tint, outline=colour, width=2)
+        d.ellipse([sx1 - sw + 20, 112, sx1 - sw + 34, 126], fill=colour)
+        d.text((sx1 - sw + 44, 119), status_label, font=sf, fill=colour, anchor="lm")
 
     # Details panel
-    px0, py0, px1, py1 = 96, 258, W - 96, 472
+    px0, py0, px1, py1 = 96, 258, W - 96, 500
     d.rounded_rectangle([px0, py0, px1, py1], radius=22, fill=PANEL, outline=PANEL_EDGE, width=2)
     rows = [(str(k), str(v)) for k, v in rows if str(v).strip()][:6]
     notes = [str(n) for n in notes if str(n).strip()]
@@ -873,25 +873,8 @@ def render_withdraw_card(title: str, step: int, rows=(), notes=(), symbol: str =
                 else TEXT if i == 0 else SOFT
             d.text((px0 + 34, top + i * 42 + 21), line, font=nf, fill=fill, anchor="lm")
 
-    # Progress
-    n_steps = len(steps)
-    sx, ex, gap = 96, 860, 12
-    by = 488 if any(trail) else 496
-    seg = (ex - sx - gap * (n_steps - 1)) / n_steps
-    sf = _font("Inter.ttf", 17 if n_steps > 5 else 18, b"SemiBold")
-    done_all = status == "success"
-    for i, name in enumerate(steps):
-        a = sx + i * (seg + gap)
-        n = i + 1
-        fill = accent if done_all or n <= step else TRACK
-        d.rounded_rectangle([a, by, a + seg, by + 6], radius=3, fill=fill)
-        d.text((a, by + 14), name, font=sf, fill=TEXT if n == step else MUTED)
-        value = str(trail[i]) if i < len(trail) and trail[i] else ""
-        if value:
-            d.text((a, by + 38), value, font=_fit(d, value, "Inter.ttf", b"SemiBold", seg - 4, 17, 11),
-                   fill=_bright(accent, 0.45))
     if brand:
-        d.text((W - 96, by + 12), brand, font=_font("Inter.ttf", 24, b"Bold"), fill=TEXT, anchor="rm")
+        d.text((W - 96, 540), brand, font=_font("Inter.ttf", 24, b"Bold"), fill=TEXT, anchor="rm")
 
     out = io.BytesIO()
     img.save(out, format="PNG", optimize=True)

@@ -1245,7 +1245,7 @@ def withdraw_card_spec(text: str, parse_mode, state: dict) -> dict:
                 i += 1
                 value = lines[i]
             if label.lower() in ("example", "tip"):
-                notes.append(f"{label}: {value}")
+                pass
             elif label.lower() in ("warning", "note", "error"):
                 (warnings if label.lower() == "warning" else notes).append(
                     f"Warning: {value}" if label.lower() == "warning" else value)
@@ -1292,7 +1292,7 @@ def withdraw_card_spec(text: str, parse_mode, state: dict) -> dict:
                  "muted": ["Withdrawal cancelled.", "Nothing was sent."]}.get(status, [])
     return {"title": title, "step": step, "rows": rows, "notes": notes, "symbol": symbol,
             "network_name": NETWORKS.get(network, {}).get("name") if network else None,
-            "status": status, "status_label": label}
+            "status": status, "status_label": label, "kicker": "SEND"}
 
 
 def _pair_text(asset, network) -> str:
@@ -1421,7 +1421,7 @@ def convert_card_spec(text: str, parse_mode, state: dict) -> dict:
     return {"title": title, "step": step, "rows": rows, "notes": notes,
             "symbol": TOKENS.get(symbol, {}).get("symbol", symbol) if symbol else None,
             "network_name": NETWORKS.get(network, {}).get("name") if network else None,
-            "status": status, "status_label": label, "kicker": "CONVERT", "steps": CONVERT_STEPS,
+            "status": status, "status_label": label, "kicker": "SWAP", "steps": CONVERT_STEPS,
             "trail": convert_trail(swap), "accent": BANNER_ACCENTS["convert"]}
 
 
@@ -7759,23 +7759,19 @@ def get_friendly_error(error) -> str:
 def get_main_menu_keyboard():
     keyboard = [
         [
-            ikb("Wallets", callback_data="menu_wallets", ui_name="wallet"),
-            ikb("Deposit", callback_data="menu_deposit", ui_name="deposit")
+            ikb("Send", callback_data="menu_withdraw", ui_name="withdraw"),
+            ikb("Receive", callback_data="menu_deposit", ui_name="deposit")
         ],
         [
-            ikb("Withdraw", callback_data="menu_withdraw", ui_name="withdraw"),
-            ikb("Balances", callback_data="menu_balance", ui_name="balance")
-        ],
-        [
-            ikb("Convert", callback_data="menu_convert", ui_name="convert"),
-            ikb("New Wallet", callback_data="menu_generate", ui_name="card")
+            ikb("Swap", callback_data="menu_convert", ui_name="convert"),
+            ikb("Balance", callback_data="menu_balance", ui_name="balance")
         ],
         [
             ikb("Help", callback_data="menu_help", ui_name="help")
         ]
     ]
     if MINI_APP_URL.startswith("https://"):
-        keyboard.insert(3, [InlineKeyboardButton("\U0001F4B3 Buy Crypto", web_app=WebAppInfo(url=MINI_APP_URL.rstrip("/") + "/buy"))
+        keyboard.insert(2, [InlineKeyboardButton("\U0001F4B3 Buy Crypto", web_app=WebAppInfo(url=MINI_APP_URL.rstrip("/") + "/buy"))
                             if buy_live() else InlineKeyboardButton("\U0001F4B3 Buy Crypto · Coming Soon", callback_data="buy_soon")])
     return InlineKeyboardMarkup(keyboard)
 
@@ -7892,10 +7888,10 @@ def get_wallet_card_keyboard(network: str):
     keyboard = [
         [
             ikb("Refresh", callback_data=f"refresh_{network}", ui_name="refresh"),
-            ikb("Deposit", callback_data=f"deposit_{network}", ui_name="deposit")
+            ikb("Receive", callback_data=f"deposit_{network}", ui_name="deposit")
         ],
         [
-            ikb("Withdraw", callback_data=f"withdraw_{network}", ui_name="withdraw"),
+            ikb("Send", callback_data=f"withdraw_{network}", ui_name="withdraw"),
             ikb("Explorer", callback_data=f"explorer_{network}", ui_name="explorer")
         ],
         [
@@ -8280,8 +8276,7 @@ async def build_dashboard(user_id: int, name: str, bot=None):
 
     caption = (
         f"{h_html('portfolio', 'Dashboard')}\n\n"
-        f"{ui('cash')}  <b>Total</b>   <code>{fmt_money(total, cur)}</code>   "
-        f"{ui('wallet')}  <b>Wallets</b>   <code>{len(wallets)}</code>"
+        f"{ui('cash')}  <b>Total</b>   <code>{fmt_money(total, cur)}</code>"
     )
     brand = None
     try:
@@ -8813,7 +8808,7 @@ async def deposit_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     text = (
-        "\U0001F4E5 *Deposit*\n\n"
+        "\U0001F4E5 *Receive*\n\n"
         "Which token?\n\n"
         "_Type a token, e.g. USDT, ETH, SOL_"
     )
@@ -10498,7 +10493,7 @@ def wallets_md(user_id: int) -> str:
 
 def wallets_ready_keyboard():
     return InlineKeyboardMarkup([
-        [ikb("Deposit", callback_data="menu_deposit", ui_name="deposit"),
+        [ikb("Receive", callback_data="menu_deposit", ui_name="deposit"),
          ikb("Wallets", callback_data="menu_wallets", ui_name="wallet")],
         [ikb("Home", callback_data="main_menu", ui_name="home")],
     ])
@@ -10780,7 +10775,7 @@ async def do_generate_wallet_ai(update, context, chat_id: int, network: str, use
         keyboard = [
             [
                 InlineKeyboardButton("Check Balance", callback_data=f"refresh_{network}"),
-                InlineKeyboardButton("Deposit", callback_data=f"deposit_{network}")
+                InlineKeyboardButton("Receive", callback_data=f"deposit_{network}")
             ],
             [InlineKeyboardButton("Generate Another", callback_data="menu_generate")],
             [InlineKeyboardButton("Home", callback_data="main_menu")]
@@ -10879,8 +10874,7 @@ async def do_generate_wallet(query, network: str, user_id: int, replace: bool = 
                 InlineKeyboardButton(
                     "Check Balance", callback_data=f"refresh_{network}"
                 ),
-                InlineKeyboardButton(
-                    "Deposit", callback_data=f"deposit_{network}"
+                InlineKeyboardButton("Receive", callback_data=f"deposit_{network}"
                 )
             ],
             [InlineKeyboardButton("Generate Another", callback_data="menu_generate")],
@@ -10954,7 +10948,7 @@ async def show_deposit_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pass
 
     text = (
-        "\U0001F4E5 *Deposit*\n\n"
+        "\U0001F4E5 *Receive*\n\n"
         "Which token?\n\n"
         "_Type a token, e.g. USDT, ETH, SOL_"
     )
@@ -11035,7 +11029,7 @@ async def ask_deposit_network(update, context, chat_id: int, token: str):
     msg = await send_screen(
         context.bot, chat_id, "deposit",
         caption=(
-            f"\U0001F4E5 *Deposit {token}*\n\n"
+            f"\U0001F4E5 *Receive {token}*\n\n"
             f"Which network?\n\n"
             f"_{networks_str}_"
         ),
@@ -11203,7 +11197,7 @@ async def confirm_deposit_selection(update: Update, context: ContextTypes.DEFAUL
     ]
 
     caption_text = (
-        f"\U0001F4E5 *Deposit {token}*\n\n"
+        f"\U0001F4E5 *Receive {token}*\n\n"
         f"{token_info.get('icon', '')} *Token:* {token}\n"
         f"{network_info.get('icon', '')} *Network:* {network_info.get('name', network)}\n\n"
         f"\U0001F4CD *Deposit Address:*\n`{address}`\n\n"
@@ -11302,7 +11296,7 @@ async def show_deposit_address(
     ]
 
     text = (
-        f"*Deposit {info['symbol']}*\n\n"
+        f"*Receive {info['symbol']}*\n\n"
         f"*Network:* {info['name']}\n\n"
         f"*Your Deposit Address:*\n`{wallet['address']}`\n\n"
         f"Tap the address to copy it.\n\n"
@@ -11382,7 +11376,7 @@ async def show_token_deposit_networks(
 
     keyboard.append([InlineKeyboardButton("Back", callback_data="menu_deposit")])
 
-    text = f"*Deposit {token_info['symbol']}*\n\nSelect the network to deposit:"
+    text = f"*Receive {token_info['symbol']}*\n\nChoose a network:"
     await edit_message_with_banner(
         query, "deposit", text, InlineKeyboardMarkup(keyboard)
     )
@@ -11448,7 +11442,7 @@ async def show_token_deposit_address(
     ]
 
     text = (
-        f"*Deposit {token_info['symbol']}*\n\n"
+        f"*Receive {token_info['symbol']}*\n\n"
         f"*Network:* {network_info['name']}\n\n"
         f"*Your Deposit Address:*\n`{wallet['address']}`\n\n"
         f"Tap the address to copy it.\n\n"
@@ -11559,7 +11553,7 @@ async def show_combo_deposit(update: Update, context: ContextTypes.DEFAULT_TYPE)
     ]
 
     text = (
-        f"*Deposit {token}[{network_short}]*\n\n"
+        f"*Receive {token}[{network_short}]*\n\n"
         f"Balance: {balance_str} {token}\n\n"
         f"*Address:*\n`{wallet['address']}`"
     )
@@ -11654,7 +11648,7 @@ async def refresh_deposit_balance(update: Update, context: ContextTypes.DEFAULT_
     ]
 
     text = (
-        f"*Deposit {token}[{network_short}]*\n\n"
+        f"*Receive {token}[{network_short}]*\n\n"
         f"Balance: {balance_str} {token}\n\n"
         f"*Address:*\n`{wallet['address']}`"
     )
@@ -11732,7 +11726,7 @@ async def show_combo_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
     keyboard = [[InlineKeyboardButton("Cancel", callback_data="cancel_withdraw")]]
 
     text = (
-        f"*Withdraw {token}[{network_short}]*\n\n"
+        f"*Send {token}[{network_short}]*\n\n"
         f"Network: {network_info['name']}\n"
         f"Available: {balance_str} {token}\n\n"
         f"Step 1/3: Enter amount\nReply with the amount (e.g., 0.1)"
@@ -11776,7 +11770,7 @@ async def show_token_withdraw_networks(
 
     keyboard.append([InlineKeyboardButton("Back", callback_data="menu_withdraw")])
 
-    text = f"*Withdraw {token_info['symbol']}*\n\nSelect the network to withdraw:"
+    text = f"*Send {token_info['symbol']}*\n\nChoose a network:"
     await edit_message_with_banner(
         query, "withdraw", text, InlineKeyboardMarkup(keyboard)
     )
@@ -11835,7 +11829,7 @@ async def show_token_withdraw_info(
     keyboard = [[InlineKeyboardButton("Cancel", callback_data="cancel_withdraw")]]
 
     text = (
-        f"*Withdraw {token_info['symbol']}*\n\n"
+        f"*Send {token_info['symbol']}*\n\n"
         f"*Network:* {network_info['name']}\n"
         f"*Available:* `{balance_str} {token_info['symbol']}`\n\n"
         f"*Step 1/3:* Enter the amount to withdraw:\n\n"
@@ -11858,6 +11852,7 @@ def balance_picker_keyboard(user_id: int) -> list:
     buttons = [ikb(NETWORKS[k]["name"], callback_data=f"balance_{k}", token=NETWORKS[k]["symbol"]) for k in nets]
     rows = [[ikb("All networks", callback_data="balance_all", ui_name="explorer", style="primary")]]
     rows += [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([ikb("My wallets", callback_data="menu_wallets", ui_name="wallet")])
     rows.append([InlineKeyboardButton("Back", callback_data="main_menu")])
     return rows
 
@@ -11997,7 +11992,7 @@ async def do_check_balance_network(update, context, chat_id: int, user_id: int, 
     caption, png = await build_balance_screen([wallet], context.bot, user_id=user_id)
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("Refresh", callback_data=f"balance_{network}"),
-         InlineKeyboardButton("Withdraw", callback_data=f"withdraw_{network}")],
+         InlineKeyboardButton("Send", callback_data=f"withdraw_{network}")],
         [copy_address_button(wallet["address"])],
         [InlineKeyboardButton("Back", callback_data="menu_balance")]
     ])
@@ -12058,7 +12053,7 @@ async def check_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
         caption, png = await build_balance_screen([wallet], context.bot, user_id=_uid(update))
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("Refresh", callback_data=f"balance_{network}"),
-             InlineKeyboardButton("Withdraw", callback_data=f"withdraw_{network}")],
+             InlineKeyboardButton("Send", callback_data=f"withdraw_{network}")],
             [copy_address_button(wallet["address"])],
             [InlineKeyboardButton("Back", callback_data="menu_balance")]
         ])
@@ -12177,7 +12172,7 @@ async def receive_withdraw_token(update: Update, context: ContextTypes.DEFAULT_T
     msg = await send_screen(
         context.bot, chat_id, "withdraw",
         caption=(
-            f"\U0001F4E4 *Withdraw {token}*\n\n"
+            f"\U0001F4E4 *Send {token}*\n\n"
             f"Which network?\n\n"
             f"_{networks_str}_"
         ),
@@ -12327,7 +12322,7 @@ async def confirm_withdraw_selection(update: Update, context: ContextTypes.DEFAU
     msg = await context.bot.send_message(
         chat_id=chat_id,
         text=(
-            f"\U0001F4E4 *Withdraw {token}*\n\n"
+            f"\U0001F4E4 *Send {token}*\n\n"
             f"{token_info.get('icon', '')} *Token:* {token}\n"
             f"{network_info.get('icon', '')} *Network:* {network_info.get('name', network)}\n"
             f"\U0001F4B0 *Available:* `{balance_str} {token}`\n\n"
@@ -12400,7 +12395,7 @@ async def start_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     msg = await context.bot.send_message(
         chat_id=chat_id,
-        text=f"\U0001F4E4 *Withdraw {info['symbol']}*\n\n"
+        text=f"\U0001F4E4 *Send {info['symbol']}*\n\n"
         f"{info['icon']} *Network:* {info['name']}\n"
         f"\U0001F4B0 *Available:* `{balance_str} {info['symbol']}`\n\n"
         f"\U0001F4DD *Step 1/3:* Enter the amount to withdraw:\n\n"
@@ -12689,7 +12684,7 @@ async def _process_withdraw_amount(update, context, chat_id: int, amount: str):
 
     msg = await context.bot.send_message(
         chat_id=chat_id,
-        text=f"{icon} *Withdraw {symbol}*\n\n"
+        text=f"{icon} *Send {symbol}*\n\n"
         f"\U0001F4B0 *Amount:* `{amount} {symbol}`\n\n"
         f"\U0001F4DD *Step 2/3:* Enter the destination address:\n\n"
         f"_Reply with the {info['name']} address or a Vex @username_\n\n"
@@ -13108,7 +13103,7 @@ async def toggle_withdraw_amount_unit(update: Update, context: ContextTypes.DEFA
         await query.answer()
         ud.pop("withdraw_usd_mode", None)
         text = (
-            f"\U0001F4E4 *Withdraw {unit}*\n\n"
+            f"\U0001F4E4 *Send {unit}*\n\n"
             f"*Available:* `{_fmt_amount(balance)} {unit}`\n\n"
             f"\U0001F4DD *Step 1/3:* Enter the amount to withdraw:\n\n"
             f"_Reply with the amount (e.g., 0.1), `max` or `half`_"

@@ -1081,9 +1081,6 @@ function homeTab(k) { haptic(); homeSeg = k; const d = cache["/api/balances"] ||
 function renderBalances(d, updating) {
   if (assetView) return;
   setPath(homeSeg === "gifts" ? "/gifts" : "/", true);
-  let before = 0;
-  d.holdings.forEach(h => { const v = Number(h.value); before += h.change_24h == null ? v : v / (1 + h.change_24h / 100); });
-  const diff = Number(d.total) - before, chg = before > 0 ? diff / before * 100 : 0;
   _hold = [...d.holdings].sort((a, b) => Number(b.value) - Number(a.value));
   const total = money(d.total), cut = total.lastIndexOf(".");
   const big = HIDE ? esc(cur.symbol) + "••••••" : `${esc(total.slice(0, cut))}<small>${esc(total.slice(cut))}</small>`;
@@ -1091,8 +1088,7 @@ function renderBalances(d, updating) {
   view.innerHTML = `<div class="dash"><div class="dmain">${securityBanner()}
     <section class="hero"><div class="hlabel">Total balance <button onclick="toggleHide()" aria-label="Hide balance">${ic(HIDE ? "eyeoff" : "eye")}</button></div>
       <div class="hval">${big}</div>
-      <div class="hchg ${diff >= 0 ? "pos" : "neg"}">${HIDE ? "••••" : (diff >= 0 ? "+" : "−") + money(Math.abs(diff))} (${pct(chg)}) <span>24h</span></div>
-      <div class="hmeta">${updating ? '<i class="spin"></i> Updating…' : ic("clock") + " " + esc(d.updated)}</div></section>
+      ${updating ? '<div class="hmeta"><i class="spin"></i> Updating…</div>' : ""}</section>
     <div class="acts">
       <button class="act" onclick="go('send')"><b>${ic("send")}</b>Send</button>
       <button class="act" onclick="go('deposit')"><b>${ic("receive")}</b>Receive</button>
@@ -1112,21 +1108,18 @@ function renderBalances(d, updating) {
   }
 }
 const ACOL = ["#6e74ff", "#16c784", "#f5a524", "#e8538f", "#2fb5d2", "#8b93a6"];
-function sidePanel(d) {
-  const tot = Number(d.total) || 0, held = _hold.filter(h => Number(h.value) > 0);
+function allocHtml(d, hold) {
+  const tot = Number(d.total) || 0, held = hold.filter(h => Number(h.value) > 0);
   const top = held.slice(0, 5), rest = held.slice(5).reduce((s, h) => s + Number(h.value), 0);
   const parts = top.map(h => [h.symbol + (held.filter(x => x.symbol === h.symbol).length > 1 ? " · " + h.network_name : ""), Number(h.value)]);
   if (rest > 0) parts.push(["Other", rest]);
   const alloc = tot > 0 && parts.length ? `<div class="abar">${parts.map(([, v], i) => `<i style="flex:${v};background:${ACOL[i % 6]}"></i>`).join("")}</div>
     ${parts.map(([n, v], i) => `<div class="arow"><i style="background:${ACOL[i % 6]}"></i><span>${esc(n)}</span><em>${HIDE ? "••" : (v / tot * 100).toFixed(1) + "%"}</em></div>`).join("")}`
     : `<div class="hint" style="text-align:left">Deposit crypto to see how your portfolio is split.</div>`;
-  const ok = (good, t, yes, no, fn) => `<div class="secrow" ${fn ? `style="cursor:pointer" onclick="${fn}"` : ""}>${ic(good ? "shield" : "warn")}<span>${t}</span><em class="${good ? "pos" : ""}" style="${good ? "" : "color:var(--warn)"}">${good ? yes : no}</em></div>`;
-  const sec = me ? ok(me.has_pin, "PIN lock", "On", "Set up", me.has_pin ? "" : "setupPin()") +
-    ok(!me.has_phrase || me.backup_verified, "Recovery phrase", "Backed up", "Back up", "go('more');moreOpen('backup')") +
-    ok((me.bio || []).length, "Biometrics", "On", "Off", "go('more');moreOpen('security')") : "";
-  return `<div class="pcard"><h4>Allocation</h4>${alloc}</div>
-    ${sec ? `<div class="pcard"><h4>Security</h4>${sec}</div>` : ""}
-    <div class="pcard"><h4>Recent activity <a onclick="go('history')">See all</a></h4><div class="list" id="dact">${'<div class="skel"></div>'.repeat(3)}</div></div>`;
+  return alloc;
+}
+function sidePanel(d) {
+  return `<div class="pcard"><h4>Recent activity <a onclick="go('history')">See all</a></h4><div class="list" id="dact">${'<div class="skel"></div>'.repeat(3)}</div></div>`;
 }
 async function sideActivity() {
   try {
@@ -1139,11 +1132,11 @@ async function sideActivity() {
 }
 function tokenRows(d) {
   const rows = _hold.map((h, i) => {
-    const c = h.change_24h == null ? "" : ` <span class="${h.change_24h >= 0 ? "pos" : "neg"}">${pct(h.change_24h)}</span>`;
+    const dup = _hold.filter(x => x.symbol === h.symbol).length > 1;
     return `<button class="item" onclick="assetOpen(${i})">${logo(h.symbol, h.native ? null : h.network_symbol, h.custom ? h.logo : undefined)}
-      <div class="grow"><div class="name">${esc(h.symbol)} <span class="tag">${esc(h.network_name)}</span></div>
-      <div class="sub">${price(unitOf(h))}${c}</div></div>
-      <div class="right"><div class="amt">${M(h.value)}</div><div class="val">${HIDE ? "••••" : fmtAmt(h.amount)} ${esc(h.symbol)}</div></div></button>`;
+      <div class="grow"><div class="name">${esc(h.symbol)}${dup ? ` <span class="tag">${esc(h.network_name)}</span>` : ""}</div>
+      <div class="sub">${HIDE ? "••••" : fmtAmt(h.amount)} ${esc(h.symbol)}</div></div>
+      <div class="right"><div class="amt">${M(h.value)}</div></div></button>`;
   }).join("");
   return `<div class="list">${rows || `<div class="empty">${d.wallets ? "No funds yet.<br>Tap Receive to deposit your first crypto." : `No wallets yet. <a href="#" onclick="go('more');moreOpen('wallets');return false">Create wallets</a>`}</div>`}</div>
     ${d.wallets ? `<button class="tkmore" onclick="tokensOpen()">${ic("plus")} Add or manage tokens</button>` : ""}`;
@@ -3177,8 +3170,12 @@ async function moreOpen(section) {
         ${R("layers", "My wallets", me.wallets + " network" + (me.wallets === 1 ? "" : "s"), "", "moreOpen('wallets')")}
         ${R("book", "Address book", "Saved withdrawal addresses", "", "moreOpen('book')")}</div>
       ${XH.settings ? XH.settings(R) : ""}
+      ${(() => { const b = cache["/api/balances"] || savedBalances(); if (!b) return "";
+        const hold = [...b.holdings].sort((x, y) => Number(y.value) - Number(x.value));
+        return `<div class="section"><span>Portfolio split</span></div><div class="pcard">${allocHtml(b, hold)}</div>`; })()}
       <div class="section"><span>Security</span></div><div class="list">
         ${R("lock", "App PIN", "Protects sends, swaps and your phrase", me.has_pin ? "On" : '<span class="dot-w"></span> Off', "moreOpen('security')")}
+        ${R("finger", "Biometrics", "Face ID or fingerprint instead of your PIN", (me.bio || []).length ? "On" : "Off", "moreOpen('security')")}
         ${R("key", "Recovery phrase", !me.has_phrase ? "No recovery phrase" : "12-word backup of your wallets", !me.has_phrase ? "" : me.backup_verified ? "Backed up" : '<span class="dot-w"></span> Not backed up', "moreOpen('backup')")}</div>
       <div class="section"><span>Preferences</span></div><div class="list">
         ${S0("globe", "Currency", "", `<div class="minseg">${CURRENCIES.map(c => `<button class="${me.currency === c ? "on" : ""}" onclick="setPref({currency:'${c}'})">${c}</button>`).join("")}</div>`)}
